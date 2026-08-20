@@ -1,0 +1,551 @@
+/**
+ * Sentinel UI.
+ *
+ * Two things drive the shape of this file:
+ *
+ *  1. Findings carry evidence copied verbatim out of the scanned site's
+ *     responses. That is attacker-influenced content, so the report is built
+ *     with createElement and textContent throughout. There is no innerHTML in
+ *     this file, and there should never be: a scanner that XSSes its own
+ *     operator when it reports someone else's XSS would be a poor tool.
+ *
+ *  2. The authorization gate is enforced here for immediate feedback and again
+ *     on the server, which is the copy that actually matters.
+ */
+
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+const SEVERITY_LABELS = {
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  info: 'Info',
+};
+
+const state = {
+  report: null,
+  activeFilters: new Set(SEVERITIES),
+  scanning: false,
+  source: null,
+};
+
+const el = {
+  form: document.getElementById('scan-form'),
+  url: document.getElementById('target-url'),
+  authorized: document.getElementById('authorized'),
+  consent: document.querySelector('[data-consent]'),
+  scanButton: document.getElementById('scan-button'),
+  scanLabel: document.querySelector('[data-scan-label]'),
+  formError: document.getElementById('form-error'),
+  checkToggles: document.getElementById('check-toggles'),
+
+  progressPanel: document.getElementById('progress-panel'),
+  progressTarget: document.getElementById('progress-target'),
+  progressList: document.getElementById('progress-list'),
+  progressStatus: document.getElementById('progress-status'),
+  progressBar: document.getElementById('progress-bar'),
+  progressFill: document.getElementById('progress-fill'),
+
+  reportPanel: document.getElementById('report-panel'),
+  reportTarget: document.getElementById('report-target'),
+  reportMeta: document.getElementById('report-meta'),
+  reportDisclaimer: document.getElementById('report-disclaimer'),
+  gradeRing: document.getElementById('grade-ring'),
+  gradeLetter: document.getElementById('grade-letter'),
+  gradeScore: document.getElementById('grade-score'),
+  chips: document.getElementById('severity-chips'),
+  findings: document.getElementById('findings'),
+
+  downloadJson: document.getElementById('download-json'),
+  downloadMarkdown: document.getElementById('download-markdown'),
+  copyMarkdown: document.getElementById('copy-markdown'),
+  newScan: document.getElementById('new-scan'),
+  themeToggle: document.getElementById('theme-toggle'),
+};
+
+/* ---------------------------------------------------------------- helpers */
+
+function node(tag, { className, text, attrs } = {}, children = []) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  if (attrs) for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  for (const child of children) if (child) element.append(child);
+  return element;
+}
+
+function clear(element) {
+  while (element.firstChild) element.removeChild(element.firstChild);
+}
+
+function showError(message) {
+  el.formError.textContent = message;
+  el.formError.hidden = false;
+}
+
+function hideError() {
+  el.formError.hidden = true;
+  el.formError.textContent = '';
+}
+
+/* ------------------------------------------------------------ consent gate */
+
+function syncConsent() {
+  const ok = el.authorized.checked;
+  el.scanButton.disabled = !ok || state.scanning;
+  el.consent.dataset.invalid = 'false';
+  if (ok) hideError();
+}
+
+el.authorized.addEventListener('change', syncConsent);
+
+/* ------------------------------------------------------------ check picker */
+
+async function loadChecks() {
+  try {
+    const response = await fetch('/api/checks');
+    const { checks } = await response.json();
+    clear(el.checkToggles);
+    for (const check of checks) {
+      const input = node('input', {
+        attrs: { type: 'checkbox', value: check.id, id: `check-${check.id}`, checked: 'checked' },
+      });
+      input.checked = true;
+      const label = node('label', { className: 'check-toggle', attrs: { for: `check-${check.id}` } }, [
+        input,
+        node('span', { text: check.title, attrs: { title: check.description } }),
+      ]);
+      el.checkToggles.append(label);
+    }
+  } catch {
+    el.checkToggles.append(node('p', { className: 'help', text: 'Could not load the check list.' }));
+  }
+}
+
+function selectedChecks() {
+  return [...el.checkToggles.querySelectorAll('input:checked')].map((input) => input.value);
+}
+
+/* ---------------------------------------------------------------- progress */
+
+function resetProgress(target, checks) {
+  el.progressPanel.hidden = false;
+  el.progressTarget.textContent = target;
+  el.progressStatus.textContent = 'Starting…';
+  el.progressFill.style.width = '0%';
+  el.progressBar.setAttribute('aria-valuenow', '0');
+  clear(el.progressList);
+
+  for (const check of checks) {
+    const item = node('li', {
+      className: 'progress-item',
+      attrs: { 'data-state': 'pending', 'data-check': check.id },
+    }, [
+      node('span', { className: 'status-dot', attrs: { 'aria-hidden': 'true' } }),
+      node('span', { text: check.title }),
+      node('span', { className: 'progress-count' }),
+    ]);
+    el.progressList.append(item);
+  }
+}
+
+function updateProgress(checkId, stateName, detail) {
+  const item = el.progressList.querySelector(`[data-check="${CSS.escape(checkId)}"]`);
+  if (!item) return;
+  item.dataset.state = stateName;
+  const count = item.querySelector('.progress-count');
+  if (detail !== undefined) count.textContent = detail;
+  if (stateName === 'done') item.querySelector('.status-dot').textContent = '✓';
+}
+
+function advanceBar(index, total) {
+  const pct = Math.round(((index + 1) / total) * 100);
+  el.progressFill.style.width = `${pct}%`;
+  el.progressBar.setAttribute('aria-valuenow', String(pct));
+}
+
+/* ------------------------------------------------------------------ report */
+
+function gradeBand(score) {
+  if (score >= 85) return 'good';
+  if (score >= 60) return 'fair';
+  return 'poor';
+}
+
+function renderSummary(report) {
+  const { summary, target, meta } = report;
+
+  el.reportTarget.textContent = target.finalUrl || target.url;
+  el.gradeLetter.textContent = summary.grade;
+  el.gradeScore.textContent = `${summary.score}/100`;
+  el.gradeRing.dataset.band = gradeBand(summary.score);
+
+  const parts = [
+    `${summary.total} finding${summary.total === 1 ? '' : 's'}`,
+    `${summary.actionable} actionable`,
+    `${meta.requestsIssued} requests`,
+    `${(meta.durationMs / 1000).toFixed(1)}s`,
+  ];
+  if (target.addresses?.length) parts.push(`resolved to ${target.addresses.join(', ')}`);
+  el.reportMeta.textContent = parts.join(' · ');
+  el.reportDisclaimer.textContent = meta.disclaimer;
+
+  clear(el.chips);
+  for (const severity of SEVERITIES) {
+    const count = summary.counts[severity] || 0;
+    const chip = node('button', {
+      className: 'chip',
+      attrs: {
+        type: 'button',
+        'data-severity': severity,
+        'aria-pressed': String(state.activeFilters.has(severity)),
+      },
+    }, [
+      node('span', { className: 'chip-dot', attrs: { 'aria-hidden': 'true' } }),
+      node('span', { text: `${SEVERITY_LABELS[severity]} ${count}` }),
+    ]);
+    chip.disabled = count === 0;
+    chip.addEventListener('click', () => {
+      if (state.activeFilters.has(severity)) state.activeFilters.delete(severity);
+      else state.activeFilters.add(severity);
+      chip.setAttribute('aria-pressed', String(state.activeFilters.has(severity)));
+      renderFindings(report);
+    });
+    el.chips.append(chip);
+  }
+}
+
+function renderFinding(finding) {
+  const details = node('details', {
+    className: 'finding',
+    attrs: { 'data-severity': finding.severity },
+  });
+
+  const summary = node('summary', { className: 'finding-summary' }, [
+    node('span', {
+      className: 'badge',
+      text: SEVERITY_LABELS[finding.severity],
+      attrs: { 'data-severity': finding.severity },
+    }),
+    node('span', { className: 'finding-title', text: finding.title }),
+    node('span', { className: 'finding-confidence', text: `${finding.confidenceLabel} confidence` }),
+    node('span', { className: 'chevron', text: '›', attrs: { 'aria-hidden': 'true' } }),
+  ]);
+
+  const body = node('div', { className: 'finding-body' });
+
+  if (finding.target) {
+    body.append(
+      node('div', { className: 'finding-section' }, [
+        node('h4', { text: 'Location' }),
+        node('p', { className: 'location', text: finding.target }),
+      ]),
+    );
+  }
+
+  body.append(
+    node('div', { className: 'finding-section' }, [
+      node('h4', { text: 'Why this matters' }),
+      node('p', { text: finding.impact }),
+    ]),
+  );
+
+  if (finding.evidence) {
+    body.append(
+      node('div', { className: 'finding-section' }, [
+        node('h4', { text: 'What we observed' }),
+        node('pre', { className: 'evidence', text: finding.evidence }),
+      ]),
+    );
+  }
+
+  body.append(
+    node('div', { className: 'finding-section' }, [
+      node('h4', { text: 'How to fix it' }),
+      node('pre', { className: 'remediation', text: finding.remediation }),
+    ]),
+  );
+
+  if (finding.references?.length) {
+    const list = node('ul', { className: 'reference-list' });
+    for (const reference of finding.references) {
+      // Only http(s) links are rendered, so a crafted reference cannot become
+      // a javascript: URL.
+      let safeHref = null;
+      try {
+        const parsed = new URL(reference.url);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') safeHref = parsed.toString();
+      } catch {
+        safeHref = null;
+      }
+      if (!safeHref) continue;
+      list.append(
+        node('li', {}, [
+          node('a', {
+            text: reference.title,
+            attrs: { href: safeHref, target: '_blank', rel: 'noopener noreferrer' },
+          }),
+        ]),
+      );
+    }
+    if (list.children.length) {
+      body.append(node('div', { className: 'finding-section' }, [node('h4', { text: 'Learn more' }), list]));
+    }
+  }
+
+  details.append(summary, body);
+  // Open the findings that need attention first; leave the noise collapsed.
+  if (finding.severity === 'critical' || finding.severity === 'high') details.open = true;
+  return details;
+}
+
+function renderFindings(report) {
+  clear(el.findings);
+  const visible = report.findings.filter((finding) => state.activeFilters.has(finding.severity));
+
+  if (!visible.length) {
+    el.findings.append(
+      node('p', { className: 'empty-state', text: 'No findings match the selected severities.' }),
+    );
+    return;
+  }
+
+  let lastSeverity = null;
+  for (const finding of visible) {
+    if (finding.severity !== lastSeverity) {
+      lastSeverity = finding.severity;
+      const count = visible.filter((f) => f.severity === finding.severity).length;
+      el.findings.append(
+        node('h3', {
+          className: 'severity-group-title',
+          text: `${SEVERITY_LABELS[finding.severity]} — ${count}`,
+        }),
+      );
+    }
+    el.findings.append(renderFinding(finding));
+  }
+}
+
+function renderReport(report) {
+  state.report = report;
+  state.activeFilters = new Set(SEVERITIES);
+  el.reportPanel.hidden = false;
+  renderSummary(report);
+  renderFindings(report);
+  el.reportPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/* -------------------------------------------------------------- scan cycle */
+
+function setScanning(scanning) {
+  state.scanning = scanning;
+  el.scanButton.disabled = scanning || !el.authorized.checked;
+  el.scanLabel.textContent = scanning ? 'Scanning…' : 'Start scan';
+  el.url.disabled = scanning;
+}
+
+function startScan(url, checks) {
+  hideError();
+  setScanning(true);
+  el.reportPanel.hidden = true;
+
+  const params = new URLSearchParams({ url, authorized: 'true' });
+  if (checks.length) params.set('checks', checks.join(','));
+
+  const source = new EventSource(`/api/scan/stream?${params}`);
+  state.source = source;
+
+  let total = 0;
+
+  source.onmessage = (message) => {
+    let event;
+    try {
+      event = JSON.parse(message.data);
+    } catch {
+      return;
+    }
+
+    switch (event.type) {
+      case 'scan:start':
+        total = event.checks.length;
+        resetProgress(event.target, event.checks);
+        break;
+
+      case 'scan:phase':
+        el.progressStatus.textContent = event.message;
+        break;
+
+      case 'scan:resolved':
+        el.progressStatus.textContent = `Resolved to ${event.addresses.join(', ')}`;
+        break;
+
+      case 'scan:baseline':
+        el.progressStatus.textContent = `Baseline: HTTP ${event.status}, ${event.bytes} bytes in ${event.elapsedMs}ms`;
+        break;
+
+      case 'check:start':
+        updateProgress(event.id, 'running', '');
+        el.progressStatus.textContent = event.description || event.title;
+        break;
+
+      case 'check:done':
+        updateProgress(event.id, 'done', event.count ? `${event.count} finding${event.count === 1 ? '' : 's'}` : 'clear');
+        advanceBar(event.index ?? 0, total || 1);
+        break;
+
+      case 'check:error':
+        updateProgress(event.id, 'error', 'error');
+        break;
+
+      case 'scan:limit':
+        el.progressStatus.textContent = event.message;
+        break;
+
+      case 'scan:complete':
+        el.progressFill.style.width = '100%';
+        el.progressBar.setAttribute('aria-valuenow', '100');
+        el.progressStatus.textContent = 'Scan complete.';
+        renderReport(event.report);
+        source.close();
+        setScanning(false);
+        break;
+
+      case 'scan:error':
+        showError(event.message);
+        el.progressPanel.hidden = true;
+        source.close();
+        setScanning(false);
+        break;
+
+      default:
+        break;
+    }
+  };
+
+  source.onerror = () => {
+    if (state.scanning) {
+      showError('Lost connection to the scanner. Check that the server is still running.');
+      el.progressPanel.hidden = true;
+    }
+    source.close();
+    setScanning(false);
+  };
+}
+
+el.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (state.scanning) return;
+
+  const url = el.url.value.trim();
+  if (!url) {
+    showError('Enter a URL to scan.');
+    el.url.focus();
+    return;
+  }
+
+  if (!el.authorized.checked) {
+    el.consent.dataset.invalid = 'true';
+    showError('Confirm you are authorized to test this target before scanning.');
+    el.authorized.focus();
+    return;
+  }
+
+  const checks = selectedChecks();
+  if (!checks.length) {
+    showError('Select at least one check to run.');
+    return;
+  }
+
+  startScan(url, checks);
+});
+
+/* -------------------------------------------------------------- exports */
+
+function download(filename, contents, mime) {
+  const blob = new Blob([contents], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = node('a', { attrs: { href: url, download: filename } });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function reportFilename(extension) {
+  const host = state.report?.target?.hostname || 'scan';
+  const stamp = new Date().toISOString().slice(0, 10);
+  return `sentinel-${host}-${stamp}.${extension}`;
+}
+
+async function fetchMarkdown() {
+  const response = await fetch('/api/report/markdown', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ report: state.report }),
+  });
+  if (!response.ok) throw new Error('Could not render the Markdown report.');
+  return response.text();
+}
+
+el.downloadJson.addEventListener('click', () => {
+  if (!state.report) return;
+  download(reportFilename('json'), JSON.stringify(state.report, null, 2), 'application/json');
+});
+
+el.downloadMarkdown.addEventListener('click', async () => {
+  if (!state.report) return;
+  try {
+    download(reportFilename('md'), await fetchMarkdown(), 'text/markdown');
+  } catch (error) {
+    showError(error.message);
+  }
+});
+
+el.copyMarkdown.addEventListener('click', async () => {
+  if (!state.report) return;
+  try {
+    await navigator.clipboard.writeText(await fetchMarkdown());
+    el.copyMarkdown.textContent = 'Copied';
+    setTimeout(() => {
+      el.copyMarkdown.textContent = 'Copy Markdown';
+    }, 1600);
+  } catch {
+    showError('Could not copy to the clipboard. Use "Download Markdown" instead.');
+  }
+});
+
+el.newScan.addEventListener('click', () => {
+  el.reportPanel.hidden = true;
+  el.progressPanel.hidden = true;
+  el.url.focus();
+  el.url.select();
+});
+
+/* --------------------------------------------------------------- theming */
+
+const THEME_KEY = 'sentinel-theme';
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') {
+    document.documentElement.dataset.theme = theme;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+}
+
+el.themeToggle.addEventListener('click', () => {
+  const current = document.documentElement.dataset.theme;
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const next = current ? (current === 'dark' ? 'light' : null) : prefersDark ? 'light' : 'dark';
+
+  if (next) {
+    localStorage.setItem(THEME_KEY, next);
+  } else {
+    localStorage.removeItem(THEME_KEY);
+  }
+  applyTheme(next);
+});
+
+applyTheme(localStorage.getItem(THEME_KEY));
+syncConsent();
+loadChecks();

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Sentinel — Passive Web Security Scanner</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="wrap header-inner">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M12 2 4 5.5v6c0 5 3.4 9.3 8 10.5 4.6-1.2 8-5.5 8-10.5v-6L12 2Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linejoin="round"
+            />
+            <path
+              d="m8.6 12.2 2.3 2.3 4.5-4.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <div>
+            <span class="brand-name">Sentinel</span>
+            <span class="brand-tag">Passive web security scanner</span>
+          </div>
+        </div>
+        <button id="theme-toggle" class="icon-button" type="button" aria-label="Switch colour theme">
+          <span aria-hidden="true" data-theme-icon>◐</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main" class="wrap">
+      <!-- The legal notice is part of the product, not a footnote. It stays
+           visible above the form at all times rather than behind a dialog. -->
+      <section class="notice" aria-labelledby="notice-heading">
+        <h2 id="notice-heading" class="notice-title">
+          <span class="notice-icon" aria-hidden="true">!</span>
+          Authorized testing only
+        </h2>
+        <div class="notice-grid">
+          <p>
+            <strong>Scan only what is yours.</strong> Use this tool against systems you own or for which you
+            hold explicit written permission to test. Verbal agreement is not enough — get it in writing, and
+            keep it.
+          </p>
+          <p>
+            <strong>Unauthorized scanning may be a crime.</strong> Depending on where you and the target are,
+            it can violate the US Computer Fraud and Abuse Act, the UK Computer Misuse Act, the EU NIS2
+            directive, or equivalent local law. Penalties are real.
+          </p>
+          <p>
+            <strong>Defensive and educational use.</strong> Sentinel performs passive reconnaissance only. It
+            does not exploit, brute force, inject payloads, or attempt to bypass access controls.
+          </p>
+          <p>
+            <strong>Expect false positives.</strong> Findings are externally observable indicators, not proof.
+            Verify each one against your own configuration before acting, and remember that a clean report is
+            not a guarantee of security.
+          </p>
+        </div>
+      </section>
+
+      <section class="panel scan-panel" aria-labelledby="scan-heading">
+        <h2 id="scan-heading" class="panel-title">Run a scan</h2>
+
+        <form id="scan-form" novalidate>
+          <div class="field">
+            <label for="target-url">Target URL</label>
+            <div class="input-row">
+              <input
+                id="target-url"
+                name="url"
+                type="text"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="example.com or https://example.com/app"
+                aria-describedby="target-help"
+                required
+              />
+              <button id="scan-button" class="button primary" type="submit">
+                <span data-scan-label>Start scan</span>
+              </button>
+            </div>
+            <p id="target-help" class="help">
+              Only <code>http://</code> and <code>https://</code> targets. Private, loopback, and cloud
+              metadata addresses are refused.
+            </p>
+          </div>
+
+          <!-- Consent gate. The submit button stays disabled until this is
+               ticked, and the server independently requires the same flag. -->
+          <div class="consent" data-consent>
+            <input id="authorized" name="authorized" type="checkbox" required />
+            <label for="authorized">
+              I confirm that I own this system, or that I have explicit written authorization from its owner
+              to perform a security assessment against it. I accept responsibility for this scan.
+            </label>
+          </div>
+
+          <details class="advanced">
+            <summary>Choose which checks to run</summary>
+            <div id="check-toggles" class="check-toggles" role="group" aria-label="Checks to run"></div>
+          </details>
+
+          <p id="form-error" class="form-error" role="alert" hidden></p>
+        </form>
+      </section>
+
+      <section id="progress-panel" class="panel" aria-labelledby="progress-heading" hidden>
+        <h2 id="progress-heading" class="panel-title">
+          Scanning <span id="progress-target" class="mono"></span>
+        </h2>
+        <div class="progress-track" role="progressbar" aria-labelledby="progress-heading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <ul id="progress-list" class="progress-list"></ul>
+        <p id="progress-status" class="help" aria-live="polite"></p>
+      </section>
+
+      <section id="report-panel" class="report" aria-labelledby="report-heading" hidden>
+        <div class="panel summary-card">
+          <div class="summary-grade">
+            <div id="grade-ring" class="grade-ring">
+              <span id="grade-letter" class="grade-letter">–</span>
+              <span id="grade-score" class="grade-score"></span>
+            </div>
+          </div>
+          <div class="summary-body">
+            <h2 id="report-heading" class="panel-title">
+              Results for <span id="report-target" class="mono"></span>
+            </h2>
+            <p id="report-meta" class="help"></p>
+            <div id="severity-chips" class="chips" role="group" aria-label="Filter findings by severity"></div>
+            <div class="summary-actions">
+              <button id="download-json" class="button ghost" type="button">Download JSON</button>
+              <button id="download-markdown" class="button ghost" type="button">Download Markdown</button>
+              <button id="copy-markdown" class="button ghost" type="button">Copy Markdown</button>
+              <button id="new-scan" class="button ghost" type="button">New scan</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="report-disclaimer" id="report-disclaimer"></p>
+
+        <div id="findings" class="findings"></div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>
+          Sentinel performs passive checks only. It is not a substitute for authenticated testing, dependency
+          scanning, or code review. Further reading:
+          <a href="https://owasp.org/www-project-top-ten/" rel="noopener noreferrer" target="_blank">OWASP Top 10</a>,
+          <a href="https://cheatsheetseries.owasp.org/" rel="noopener noreferrer" target="_blank">OWASP Cheat Sheets</a>,
+          <a href="https://infosec.mozilla.org/guidelines/web_security" rel="noopener noreferrer" target="_blank">Mozilla Web Security</a>.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
