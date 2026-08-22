@@ -113,7 +113,10 @@ export const config = {
      */
     maxDurationMs: int(
       process.env.SCAN_MAX_DURATION_MS,
-      isManagedRuntime ? 15_000 : 120_000,
+      // 8s survives even the strictest free-tier function cap. A full scan of a
+      // typical site takes about 3s, so this is roughly 2.5x headroom rather
+      // than a real constraint; raise it with the env var on a paid plan.
+      isManagedRuntime ? 8_000 : 120_000,
       { min: 5_000 },
     ),
   },
