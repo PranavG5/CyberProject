@@ -20,6 +20,30 @@ const int = (value, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) =
 const host = process.env.HOST || '127.0.0.1';
 
 /**
+ * True when this process is running on someone else's infrastructure, serving
+ * requests from the public internet.
+ *
+ * This check exists because local mode is inferred from the bind address, and
+ * a serverless platform never sets one. Without it, a deployment to Vercel
+ * would fall through to the `127.0.0.1` default, conclude it was a developer
+ * laptop, and hand every visitor on the internet the ability to scan private
+ * address space and the platform's own instance metadata endpoint. Guessing
+ * "local" is the safe default on a laptop and the worst possible default here,
+ * so the environment gets to say so explicitly.
+ */
+const isManagedRuntime = Boolean(
+  process.env.VERCEL ||
+    process.env.NETLIFY ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.FUNCTIONS_WORKER_RUNTIME ||
+    process.env.K_SERVICE ||
+    process.env.DYNO ||
+    process.env.RENDER ||
+    process.env.FLY_APP_NAME ||
+    process.env.CF_PAGES,
+);
+
+/**
  * True when the scanner is reachable only from the machine it runs on.
  *
  * This distinction decides whether private targets are allowed, and it is the
@@ -29,10 +53,11 @@ const host = process.env.HOST || '127.0.0.1';
  * scan their dev server there buys no security and blocks the single most
  * common reason to reach for this tool.
  *
- * Bind to anything other than loopback and the calculus changes immediately,
- * so the protections come straight back on.
+ * Bind to anything other than loopback — or run anywhere the public can reach
+ * — and the calculus changes immediately, so the protections come back on.
  */
-const isLoopbackHost = /^(127\.\d+\.\d+\.\d+|::1|localhost)$/i.test(host);
+const isLoopbackHost =
+  !isManagedRuntime && /^(127\.\d+\.\d+\.\d+|::1|localhost)$/i.test(host);
 
 export const config = {
   port: int(process.env.PORT, 3000, { min: 1, max: 65535 }),
@@ -40,6 +65,9 @@ export const config = {
 
   /** Reachable only from this machine: private targets are the user's own. */
   localMode: isLoopbackHost,
+
+  /** Running on a hosting platform, serving the public internet. */
+  hosted: isManagedRuntime,
 
   /**
    * Whether the scanner may connect to loopback, private, link-local, and other
@@ -49,18 +77,45 @@ export const config = {
    * variable overrides the default in either direction, so an operator can
    * lock down a local instance or deliberately open up a lab one.
    */
-  allowPrivateTargets: bool(process.env.ALLOW_PRIVATE_TARGETS, isLoopbackHost),
+  allowPrivateTargets: isManagedRuntime
+    ? // On a hosting platform the ordinary variable is ignored on purpose: the
+      // blast radius of getting this wrong is every visitor gaining access to
+      // the platform's internal network. Opening it up takes a variable whose
+      // name cannot be set by accident or copied from a laptop's .env.
+      bool(process.env.ALLOW_PRIVATE_TARGETS_UNSAFE, false)
+    : bool(process.env.ALLOW_PRIVATE_TARGETS, isLoopbackHost),
 
   scan: {
-    concurrency: int(process.env.SCAN_CONCURRENCY, 4, { min: 1, max: 16 }),
-    requestDelayMs: int(process.env.SCAN_REQUEST_DELAY_MS, 150, { min: 0, max: 10_000 }),
-    timeoutMs: int(process.env.SCAN_TIMEOUT_MS, 10_000, { min: 1_000, max: 60_000 }),
-    maxRequests: int(process.env.SCAN_MAX_REQUESTS, 80, { min: 1, max: 500 }),
+    concurrency: int(process.env.SCAN_CONCURRENCY, isManagedRuntime ? 6 : 4, { min: 1, max: 16 }),
+    requestDelayMs: int(
+      process.env.SCAN_REQUEST_DELAY_MS,
+      isManagedRuntime ? 80 : 150,
+      { min: 0, max: 10_000 },
+    ),
+    timeoutMs: int(process.env.SCAN_TIMEOUT_MS, isManagedRuntime ? 6_000 : 10_000, {
+      min: 1_000,
+      max: 60_000,
+    }),
+    maxRequests: int(process.env.SCAN_MAX_REQUESTS, isManagedRuntime ? 45 : 80, {
+      min: 1,
+      max: 500,
+    }),
     maxRedirects: int(process.env.SCAN_MAX_REDIRECTS, 5, { min: 0, max: 10 }),
     /** Response bodies are truncated past this many bytes; we only need to sniff. */
     maxBodyBytes: int(process.env.SCAN_MAX_BODY_BYTES, 512 * 1024, { min: 4096 }),
-    /** Total wall-clock budget for one scan. */
-    maxDurationMs: int(process.env.SCAN_MAX_DURATION_MS, 120_000, { min: 5_000 }),
+    /**
+     * Total wall-clock budget for one scan.
+     *
+     * On a hosting platform this must stay comfortably below the function's own
+     * timeout. Overshooting does not produce a slow scan, it produces a 504 and
+     * no report at all, because the platform kills the process mid-response.
+     * Finishing early with the checks that fit is strictly better than that.
+     */
+    maxDurationMs: int(
+      process.env.SCAN_MAX_DURATION_MS,
+      isManagedRuntime ? 15_000 : 120_000,
+      { min: 5_000 },
+    ),
   },
 
   /**

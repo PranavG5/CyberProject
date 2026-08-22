@@ -27,6 +27,13 @@ const state = {
   activeFilters: new Set(SEVERITIES),
   scanning: false,
   source: null,
+  /**
+   * Whether this instance can scan local addresses. Read from the server
+   * rather than assumed: on a hosted deployment local targets are refused, so
+   * waiving the authorization gate for them would only produce a confusing
+   * error after the fact.
+   */
+  localMode: false,
 };
 
 const el = {
@@ -101,6 +108,8 @@ function hideError() {
  * checks. Being wrong here shows an unnecessary checkbox at worst.
  */
 function looksLocal(value) {
+  if (!state.localMode) return false;
+
   const host = String(value)
     .trim()
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
@@ -167,6 +176,18 @@ async function loadChecks() {
  * Typing a URL is small friction, but it is the friction that sits between a
  * developer and ever running the tool at all.
  */
+/** Ask the server which mode it is in before deciding what to waive. */
+async function loadMode() {
+  try {
+    const response = await fetch('/api/health');
+    const health = await response.json();
+    state.localMode = health.localMode === true && health.allowPrivateTargets === true;
+  } catch {
+    state.localMode = false; // Fail closed: ask for authorization.
+  }
+  syncConsent();
+}
+
 async function loadSuggestions() {
   try {
     const response = await fetch('/api/detect');
@@ -626,5 +647,6 @@ el.themeToggle.addEventListener('click', () => {
 
 applyTheme(localStorage.getItem(THEME_KEY));
 syncConsent();
+loadMode();
 loadChecks();
 loadSuggestions();

@@ -154,6 +154,55 @@ curl -N 'http://127.0.0.1:3000/api/scan/stream?url=example.com&authorized=true'
 
 ---
 
+## Deploying it as a hosted site
+
+The repository is ready for Vercel: `public/` is served statically and
+`api/[...path].js` runs the same router as the local server.
+
+```bash
+vercel deploy --prod          # or import the repo at vercel.com/new
+```
+
+A hosted instance behaves differently on purpose, and the difference is not
+optional. Any process reachable from the internet is detected as hosted
+(`VERCEL`, `NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, and friends), which forces:
+
+- private, loopback, and metadata targets refused, whatever `HOST` says;
+- `ALLOW_PRIVATE_TARGETS` ignored — only the deliberately-named
+  `ALLOW_PRIVATE_TARGETS_UNSAFE` can reopen it, for an isolated lab;
+- authorization required for every scan;
+- shorter scan budgets so a slow target returns a partial report rather than
+  a function timeout.
+
+That first point is the one that matters. Local mode is inferred from the bind
+address, and a serverless platform sets none — so without the hosted check a
+deployment would fall through to the `127.0.0.1` default, decide it was a
+developer's laptop, and hand every visitor the ability to scan private address
+space and the platform's own instance metadata endpoint.
+
+### Before you make one public
+
+A public scanner is a request-forgery proxy with your name on it. Anyone can
+point it at a third party, and it is your infrastructure's IP in that party's
+logs and your account that receives the abuse report. The SSRF guard stops it
+reaching *internal* networks; it does nothing about scanning arbitrary public
+sites, because that is the tool's actual purpose.
+
+Before exposing an instance to people you do not know, add:
+
+- **Proof of control over the target.** A DNS TXT record or a token file the
+  scanner fetches before agreeing to scan a domain. This is the real fix, and
+  nothing else substitutes for it.
+- **Durable rate limiting.** The built-in limiter is per-process memory, which
+  on serverless means roughly no limit at all — every cold start is a new
+  counter. Use a shared store.
+- **Logging** of who scanned what, so an abuse report can be answered.
+
+Keeping it private (`vercel deploy` without a public alias, or behind Vercel
+Authentication) avoids all of this.
+
+---
+
 ## Local mode
 
 When Sentinel is bound to a loopback address — which is the default, and what

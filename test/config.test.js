@@ -50,3 +50,40 @@ test('the environment variable overrides the default in both directions', async 
   assert.equal(lockedDown.localMode, true);
   assert.equal(lockedDown.allowPrivateTargets, false);
 });
+
+test('a hosting platform forces the SSRF protections back on', async () => {
+  // The trap this guards: a serverless platform sets no HOST, so the loopback
+  // default would otherwise conclude "developer laptop" and hand every visitor
+  // on the internet access to private address space and instance metadata.
+  for (const marker of ['VERCEL', 'NETLIFY', 'AWS_LAMBDA_FUNCTION_NAME', 'K_SERVICE']) {
+    const config = await loadConfig({ [marker]: '1' });
+    assert.equal(config.hosted, true, marker);
+    assert.equal(config.localMode, false, marker);
+    assert.equal(config.allowPrivateTargets, false, marker);
+  }
+});
+
+test('a loopback HOST cannot re-enable local mode on a hosting platform', async () => {
+  const config = await loadConfig({ VERCEL: '1', HOST: '127.0.0.1' });
+  assert.equal(config.localMode, false);
+  assert.equal(config.allowPrivateTargets, false);
+});
+
+test('the ordinary override is ignored on a hosting platform', async () => {
+  const config = await loadConfig({ VERCEL: '1', ALLOW_PRIVATE_TARGETS: 'true' });
+  assert.equal(config.allowPrivateTargets, false);
+});
+
+test('the explicitly-named unsafe override still works for lab deployments', async () => {
+  const config = await loadConfig({ VERCEL: '1', ALLOW_PRIVATE_TARGETS_UNSAFE: 'true' });
+  assert.equal(config.allowPrivateTargets, true);
+});
+
+test('scan budgets shrink to fit a function timeout when hosted', async () => {
+  const laptop = await loadConfig({});
+  const hosted = await loadConfig({ VERCEL: '1' });
+  assert.ok(hosted.scan.maxDurationMs < laptop.scan.maxDurationMs);
+  assert.ok(hosted.scan.maxRequests < laptop.scan.maxRequests);
+  // Must leave room under the 60s function ceiling declared in vercel.json.
+  assert.ok(hosted.scan.maxDurationMs < 60_000);
+});
