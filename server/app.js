@@ -293,7 +293,11 @@ export async function handleRequest(req, res) {
 
     return await serveStatic(req, res, pathname);
   } catch (error) {
-    const status = error.status || (error.name === 'InvalidTargetError' ? 400 : 500);
+    // A refused or malformed target is the caller's problem, not a server
+    // fault. Returning 500 for these makes real failures impossible to spot in
+    // logs and misleads anyone monitoring the deployment.
+    const CLIENT_ERRORS = new Set(['InvalidTargetError', 'BlockedTargetError']);
+    const status = error.status || (CLIENT_ERRORS.has(error.name) ? 400 : 500);
     if (!res.headersSent) {
       return sendJson(res, status, {
         error: error.message || 'Internal error.',
