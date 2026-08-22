@@ -58,3 +58,38 @@ test('empty input is rejected', () => {
   assert.throws(() => parseTarget('   '), InvalidTargetError);
   assert.throws(() => parseTarget(undefined), InvalidTargetError);
 });
+
+/* ------------------------------------------------------------- local mode */
+
+test('local hostnames are refused unless local targets are permitted', () => {
+  assert.throws(() => parseTarget('localhost:3000'), InvalidTargetError);
+  assert.equal(
+    parseTarget('localhost:3000', { allowPrivate: true }).url.toString(),
+    'http://localhost:3000/',
+  );
+});
+
+test('local targets default to http, because dev servers rarely have TLS', () => {
+  const options = { allowPrivate: true };
+  assert.equal(parseTarget('localhost:5173', options).isHttps, false);
+  assert.equal(parseTarget('127.0.0.1:8080', options).isHttps, false);
+  assert.equal(parseTarget('192.168.1.50', options).isHttps, false);
+});
+
+test('an explicit scheme always wins over the local-host guess', () => {
+  assert.equal(parseTarget('https://localhost:8443', { allowPrivate: true }).isHttps, true);
+});
+
+test('public targets still default to https', () => {
+  assert.equal(parseTarget('example.com', { allowPrivate: true }).isHttps, true);
+});
+
+test('isLocal marks local and private targets', () => {
+  const options = { allowPrivate: true };
+  for (const value of ['localhost:3000', '127.0.0.1', '192.168.1.5', '10.0.0.1', '[::1]:3000']) {
+    assert.equal(parseTarget(value, options).isLocal, true, `${value} should be local`);
+  }
+  for (const value of ['example.com', '8.8.8.8']) {
+    assert.equal(parseTarget(value, options).isLocal, false, `${value} should not be local`);
+  }
+});

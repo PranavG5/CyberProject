@@ -284,6 +284,46 @@ summary:focus-visible,
   outline-offset: 2px;
 }
 
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
+  margin-top: 0.65rem;
+}
+
+.suggestions-label {
+  font-size: 0.79rem;
+  color: var(--text-faint);
+}
+
+.suggestion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.suggestion {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 100px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.suggestion:hover {
+  background: var(--accent-soft);
+  border-style: solid;
+}
+.suggestion .suggestion-hint {
+  color: var(--text-faint);
+  font-family: var(--sans);
+  margin-left: 0.35rem;
+}
+
 .help {
   margin: 0.45rem 0 0;
   font-size: 0.82rem;
@@ -366,6 +406,18 @@ summary:focus-visible,
   font-size: 0.855rem;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.consent[data-waived="true"] {
+  opacity: 0.45;
+}
+
+.consent-note {
+  margin: 0.45rem 0 0;
+  padding-left: 1rem;
+  font-size: 0.82rem;
+  color: var(--accent);
+  border-left: 3px solid var(--accent);
 }
 
 .consent[data-invalid="true"] {

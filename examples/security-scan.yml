@@ -1,0 +1,43 @@
+# Example: scan your deployed site on every push to main, and after deploys.
+#
+# Copy this into .github/workflows/ in your own repository.
+#
+# Only point this at a site you own or hold written permission to test. The
+# scan is passive, but it is still traffic arriving at someone's server.
+
+name: Security scan
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, so certificate expiry and new misconfigurations get caught
+    # before someone reports them for you.
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Scan production
+        uses: PranavG5/CyberProject@main
+        id: sentinel
+        with:
+          url: https://example.com
+          # Start with 'critical' so the build only breaks on things that
+          # genuinely matter, then tighten to 'high' once the backlog is clear.
+          fail-on: critical
+
+      - name: Report grade
+        if: always()
+        run: echo "Grade ${{ steps.sentinel.outputs.grade }} (${{ steps.sentinel.outputs.score }}/100)"
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-report
+          path: sentinel-report.md

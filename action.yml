@@ -1,0 +1,119 @@
+name: 'Sentinel security scan'
+description: >-
+  Run a passive web application security scan against a site you own, and
+  optionally fail the build when findings reach a chosen severity.
+author: 'Sentinel Scanner contributors'
+
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  url:
+    description: 'URL to scan. You must own this site or hold written permission to test it.'
+    required: true
+  fail-on:
+    description: 'Fail the job if any finding is at or above this severity (critical|high|medium|low|info). Empty means never fail.'
+    required: false
+    default: 'high'
+  checks:
+    description: 'Comma-separated check ids to run. Empty runs all of them.'
+    required: false
+    default: ''
+  report-path:
+    description: 'Where to write the Markdown report.'
+    required: false
+    default: 'sentinel-report.md'
+  summary:
+    description: 'Write the report into the GitHub Actions job summary.'
+    required: false
+    default: 'true'
+
+outputs:
+  grade:
+    description: 'Letter grade for the scan.'
+    value: ${{ steps.scan.outputs.grade }}
+  score:
+    description: 'Numeric score out of 100.'
+    value: ${{ steps.scan.outputs.score }}
+  findings:
+    description: 'Total number of findings.'
+    value: ${{ steps.scan.outputs.findings }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Run Sentinel
+      id: scan
+      shell: bash
+      env:
+        SENTINEL_URL: ${{ inputs.url }}
+        SENTINEL_CHECKS: ${{ inputs.checks }}
+        SENTINEL_REPORT: ${{ inputs.report-path }}
+      run: |
+        set -euo pipefail
+
+        args=("$SENTINEL_URL" --i-am-authorized --format json)
+        if [ -n "$SENTINEL_CHECKS" ]; then
+          args+=(--checks "$SENTINEL_CHECKS")
+        fi
+
+        # Capture JSON for the outputs, then re-render Markdown from it.
+        node "${{ github.action_path }}/bin/sentinel.js" "${args[@]}" > sentinel-report.json
+
+        node -e '
+          const fs = require("fs");
+          const report = JSON.parse(fs.readFileSync("sentinel-report.json", "utf8"));
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `grade=${report.summary.grade}\n`);
+          fs.appendFileSync(out, `score=${report.summary.score}\n`);
+          fs.appendFileSync(out, `findings=${report.summary.total}\n`);
+          for (const [severity, count] of Object.entries(report.summary.counts)) {
+            fs.appendFileSync(out, `${severity}=${count}\n`);
+          }
+        '
+
+        node --input-type=module -e '
+          import { readFileSync, writeFileSync } from "node:fs";
+          const { toMarkdown } = await import("${{ github.action_path }}/server/lib/report.js");
+          const report = JSON.parse(readFileSync("sentinel-report.json", "utf8"));
+          writeFileSync(process.env.SENTINEL_REPORT, toMarkdown(report));
+        '
+
+    - name: Publish job summary
+      if: ${{ inputs.summary == 'true' }}
+      shell: bash
+      run: cat "${{ inputs.report-path }}" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Enforce severity threshold
+      if: ${{ inputs.fail-on != '' }}
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        node -e '
+          const report = require("./sentinel-report.json");
+          const order = ["critical", "high", "medium", "low", "info"];
+          const threshold = order.indexOf(process.env.FAIL_ON);
+          if (threshold === -1) {
+            console.error(`Unknown severity "${process.env.FAIL_ON}" for fail-on.`);
+            process.exit(2);
+          }
+          const breached = report.findings.filter(
+            (finding) => order.indexOf(finding.severity) <= threshold,
+          );
+          if (breached.length) {
+            console.error(`\n${breached.length} finding(s) at or above "${process.env.FAIL_ON}":\n`);
+            for (const finding of breached) {
+              console.error(`  [${finding.severity}] ${finding.title}`);
+            }
+            console.error("");
+            process.exit(1);
+          }
+          console.log(`No findings at or above "${process.env.FAIL_ON}". Grade ${report.summary.grade}.`);
+        '

@@ -215,6 +215,10 @@ export default {
     const hostname = ctx.target.hostname;
     if (/^[\d.]+$/.test(hostname) || hostname.includes(':')) return []; // IP literal.
 
+    // A dev server has no email identity to spoof, and "localhost" has no
+    // registrable domain. Reporting missing SPF here would be pure noise.
+    if (ctx.target.isLocal) return [];
+
     const domain = registrableDomain(hostname);
     const findings = [];
 

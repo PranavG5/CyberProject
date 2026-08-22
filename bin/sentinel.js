@@ -15,31 +15,41 @@ import { runScan } from '../server/scanner.js';
 import { toMarkdown } from '../server/lib/report.js';
 import { SEVERITY_ORDER } from '../server/lib/findings.js';
 import { CHECKS } from '../server/checks/index.js';
+import { detectTargets } from '../server/lib/detect.js';
+import { parseTarget } from '../server/lib/target.js';
+import config from '../server/config.js';
 
 const USAGE = `
   Sentinel - passive web application security scanner
 
   USAGE
-    sentinel <url> --i-am-authorized [options]
+    sentinel                      Open the web UI in your browser
+    sentinel <url>                Scan a site from the terminal
 
-  REQUIRED
-    --i-am-authorized     Confirm you own the target or hold explicit written
-                          permission to test it. The scan will not run without it.
+  Scanning your own machine (localhost, 127.0.0.1, a LAN address) needs no
+  extra flags. Scanning anything else requires --i-am-authorized.
 
   OPTIONS
+    --i-am-authorized     Confirm you own the target or hold explicit written
+                          permission to test it. Required for public targets.
     --format <fmt>        text (default) | json | markdown
     --out <file>          Write the report to a file instead of stdout
     --checks <a,b,c>      Run only these checks (default: all)
     --fail-on <severity>  Exit 1 if any finding is at or above this severity
                           (critical | high | medium | low | info)
+    --detect              List dev servers and project URLs found locally
+    --port <n>            Port for the web UI (default 3000)
+    --no-open             Do not open a browser when starting the UI
     --quiet               Suppress progress output
     --list-checks         Print the available checks and exit
     --help                Show this message
 
   EXAMPLES
-    sentinel example.com --i-am-authorized
-    sentinel https://staging.example.com --i-am-authorized --fail-on high
-    sentinel example.com --i-am-authorized --format markdown --out report.md
+    npx sentinel-scanner                              open the UI
+    npx sentinel-scanner localhost:3000               scan your dev server
+    npx sentinel-scanner example.com --i-am-authorized
+    npx sentinel-scanner example.com --i-am-authorized --fail-on high
+    npx sentinel-scanner example.com --i-am-authorized --format markdown --out report.md
 
   LEGAL
     Scan only systems you own or are explicitly authorized in writing to test.
@@ -65,6 +75,18 @@ function parseArgs(argv) {
         break;
       case '--list-checks':
         args.listChecks = true;
+        break;
+      case '--detect':
+        args.detect = true;
+        break;
+      case '--no-open':
+        args.noOpen = true;
+        break;
+      case '--port':
+        args.port = argv[++i];
+        break;
+      case '--ui':
+        args.ui = true;
         break;
       case '--format':
         args.format = argv[++i];
@@ -142,9 +164,9 @@ async function main() {
     process.exit(2);
   }
 
-  if (args.help || (!args._.length && !args.listChecks)) {
+  if (args.help) {
     process.stdout.write(USAGE);
-    process.exit(args.help ? 0 : 2);
+    process.exit(0);
   }
 
   if (args.listChecks) {
@@ -154,12 +176,45 @@ async function main() {
     process.exit(0);
   }
 
-  if (!args.authorized) {
+  if (args.detect) {
+    const targets = await detectTargets();
+    if (!targets.length) {
+      process.stdout.write('\n  No dev servers or project URLs found.\n\n');
+      process.exit(0);
+    }
+    process.stdout.write('\n  Found:\n\n');
+    for (const target of targets) {
+      process.stdout.write(`    ${target.url.padEnd(28)} ${paint('90', target.hint)}\n`);
+    }
+    process.stdout.write(`\n  Scan one with:  sentinel ${targets[0].url}\n\n`);
+    process.exit(0);
+  }
+
+  // No target given: open the UI. This is the lowest-friction entry point and
+  // what a bare `npx sentinel-scanner` should do.
+  if (!args._.length || args.ui) {
+    return startUi(args);
+  }
+
+  // Scanning your own machine needs no authorization flag; see the note in
+  // scanner.js. Anything else does, and the message says exactly what to type.
+  let targetIsLocal = false;
+  try {
+    targetIsLocal =
+      parseTarget(args._[0], { allowPrivate: config.allowPrivateTargets }).isLocal &&
+      config.allowPrivateTargets;
+  } catch {
+    targetIsLocal = false;
+  }
+
+  if (!args.authorized && !targetIsLocal) {
     process.stderr.write(
       '\n  Refusing to scan: authorization not confirmed.\n\n' +
-        '  Pass --i-am-authorized to confirm you own the target system or hold\n' +
-        '  explicit written permission from its owner to test it.\n\n' +
-        '  Unauthorized scanning may be a criminal offence.\n\n',
+        `      sentinel ${args._[0]} --i-am-authorized\n\n` +
+        '  That flag confirms you own the target system or hold explicit written\n' +
+        '  permission from its owner to test it. Unauthorized scanning may be a\n' +
+        '  criminal offence.\n\n' +
+        '  Scanning your own machine (localhost, 127.0.0.1) never needs the flag.\n\n',
     );
     process.exit(2);
   }
@@ -172,7 +227,7 @@ async function main() {
   try {
     for await (const event of runScan({
       url: args._[0],
-      authorized: true,
+      authorized: Boolean(args.authorized),
       checks: args.checks,
     })) {
       switch (event.type) {
@@ -238,6 +293,42 @@ async function main() {
   }
 
   process.exit(0);
+}
+
+/** Boot the web UI in a child process and open a browser at it. */
+async function startUi(args) {
+  const { spawn } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const path = await import('node:path');
+
+  const serverPath = path.join(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..',
+    'server',
+    'index.js',
+  );
+
+  const detected = await detectTargets();
+  if (detected.length) {
+    process.stdout.write(`\n  Found ${detected.length} local target(s):\n`);
+    for (const target of detected) {
+      process.stdout.write(`    ${target.url.padEnd(28)} ${paint('90', target.hint)}\n`);
+    }
+  }
+
+  const child = spawn(process.execPath, [serverPath], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      ...(args.port ? { PORT: String(args.port) } : {}),
+      SENTINEL_OPEN: args.noOpen ? '0' : '1',
+    },
+  });
+
+  child.on('exit', (code) => process.exit(code ?? 0));
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => child.kill(signal));
+  }
 }
 
 main();

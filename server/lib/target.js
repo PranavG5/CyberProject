@@ -6,7 +6,9 @@
  * validated origin, so all that messiness is resolved exactly once, here.
  */
 
-import { classifyHostname } from './ssrf-guard.js';
+import net from 'node:net';
+
+import { classifyHostname, classifyAddress } from './ssrf-guard.js';
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 
@@ -24,11 +26,20 @@ export class InvalidTargetError extends Error {
   }
 }
 
+/** True for hosts that are local or private, whatever notation was used. */
+function isLocalHost(hostname) {
+  const bare = hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(bare)) return !classifyAddress(bare).safe;
+  return !classifyHostname(bare).safe;
+}
+
 /**
  * @param {string} input raw user input
+ * @param {object} [options]
+ * @param {boolean} [options.allowPrivate] accept local and private hostnames
  * @returns {{ url: URL, origin: string, hostname: string, port: number, isHttps: boolean }}
  */
-export function parseTarget(input) {
+export function parseTarget(input, { allowPrivate = false } = {}) {
   const raw = String(input ?? '').trim();
   if (!raw) throw new InvalidTargetError('Enter a URL to scan.');
   if (raw.length > 2048) throw new InvalidTargetError('That URL is unreasonably long.');
@@ -47,6 +58,13 @@ export function parseTarget(input) {
     throw new InvalidTargetError(`"${raw}" is not a valid URL.`);
   }
 
+  // "localhost:3000" almost never means HTTPS. Assuming https for a dev server
+  // produces a TLS error instead of a scan, so guess http for local hosts when
+  // the user did not say. An explicit scheme is always honoured.
+  if (!hadScheme && isLocalHost(url.hostname)) {
+    url.protocol = 'http:';
+  }
+
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
     throw new InvalidTargetError(
       `Only http:// and https:// targets are supported (got "${url.protocol}").`,
@@ -59,10 +77,12 @@ export function parseTarget(input) {
 
   if (!url.hostname) throw new InvalidTargetError('URL is missing a hostname.');
 
-  // A bare hostname with no dot is almost always a typo or an internal name;
-  // requiring a dotted name keeps accidental intranet scans out.
-  const isIpLiteral = /^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) || url.hostname.startsWith('[');
-  if (!isIpLiteral && !url.hostname.includes('.')) {
+  // A bare hostname with no dot is either a local name like "localhost" or a
+  // typo. Which one it is depends entirely on whether local targets are
+  // permitted, so the same string is accepted in local mode and rejected in
+  // a shared deployment.
+  const isIpLiteral = net.isIP(url.hostname.replace(/^\[|\]$/g, '')) !== 0;
+  if (!isIpLiteral && !url.hostname.includes('.') && !allowPrivate) {
     throw new InvalidTargetError(
       `"${url.hostname}" does not look like a public domain name. Include the full domain, e.g. example.com.`,
     );
@@ -77,6 +97,12 @@ export function parseTarget(input) {
     port: url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80,
     isHttps: url.protocol === 'https:',
     hadScheme,
+    /**
+     * True when the target is a local or private host. Checks use this to stay
+     * relevant: DNS email records are meaningless for a dev server, and plain
+     * HTTP on localhost is normal rather than a defect.
+     */
+    isLocal: isLocalHost(url.hostname),
     /** True when the hostname is internal by naming convention. */
     looksInternal: !classifyHostname(url.hostname).safe,
   };

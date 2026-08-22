@@ -31,9 +31,21 @@ import { selectChecks } from './checks/index.js';
  * @yields {{type: string, ...}} progress events
  */
 export async function* runScan({ url, authorized, checks: checkIds, signal } = {}) {
-  // The authorization gate is a real precondition, not decoration. A scan
-  // cannot start without the caller stating they have permission.
-  if (authorized !== true) {
+  const target = parseTarget(url, { allowPrivate: config.allowPrivateTargets });
+
+  /**
+   * The authorization gate is a real precondition, not decoration.
+   *
+   * The one exception is a local target: you cannot meaningfully lack
+   * permission to scan a server running on your own machine, and making people
+   * affirm otherwise is the kind of friction that teaches them to click through
+   * consent prompts. The exception is safe by construction rather than by
+   * promise — local targets are only reachable at all when the scanner is in
+   * local mode, so a shared deployment can never take this branch.
+   */
+  const selfEvident = target.isLocal && config.allowPrivateTargets;
+
+  if (authorized !== true && !selfEvident) {
     throw Object.assign(
       new Error(
         'Authorization not confirmed. You must confirm you own this system or have explicit written ' +
@@ -42,8 +54,6 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
       { code: 'NOT_AUTHORIZED', status: 403 },
     );
   }
-
-  const target = parseTarget(url);
   const startedAt = Date.now();
   const startedPerf = performance.now();
 

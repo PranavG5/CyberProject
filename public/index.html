@@ -95,9 +95,12 @@
                 <span data-scan-label>Start scan</span>
               </button>
             </div>
+            <div id="suggestions" class="suggestions" hidden>
+              <span class="suggestions-label">Detected on this machine:</span>
+              <div id="suggestion-list" class="suggestion-list"></div>
+            </div>
             <p id="target-help" class="help">
-              Only <code>http://</code> and <code>https://</code> targets. Private, loopback, and cloud
-              metadata addresses are refused.
+              Only <code>http://</code> and <code>https://</code> targets.
             </p>
           </div>
 
@@ -110,6 +113,9 @@
               to perform a security assessment against it. I accept responsibility for this scan.
             </label>
           </div>
+          <p id="consent-note" class="consent-note" hidden>
+            That is an address on your own machine, so no authorization statement is needed.
+          </p>
 
           <details class="advanced">
             <summary>Choose which checks to run</summary>

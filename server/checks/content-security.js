@@ -7,8 +7,19 @@
  * integrity guarantee, and forms that submit credentials insecurely.
  */
 
+import net from 'node:net';
+
 import { createFinding, REF } from '../lib/findings.js';
 import { extractAttributes, isHtml } from '../lib/parse.js';
+import { classifyAddress, classifyHostname } from '../lib/ssrf-guard.js';
+
+/** True when the page lives on a local or private host. */
+function isLocalPage(pageUrl) {
+  const hostname = new URL(pageUrl).hostname.replace(/^\[|\]$/g, '');
+  return net.isIP(hostname)
+    ? !classifyAddress(hostname).safe
+    : !classifyHostname(hostname).safe;
+}
 
 /** Resource-loading attributes worth resolving, by tag. */
 const RESOURCE_TAGS = [
@@ -154,11 +165,14 @@ function checkForms(html, pageUrl, findings) {
 
   const hasPasswordField = /<input\b[^>]*\btype\s*=\s*["']?password["']?/i.test(html);
   if (hasPasswordField && !pageIsHttps) {
+    const local = isLocalPage(pageUrl);
     findings.push(
       createFinding({
         check: 'content-security',
-        title: 'Password field served over plain HTTP',
-        severity: 'critical',
+        title: local
+          ? 'Login form is served over HTTP (fine locally, critical in production)'
+          : 'Password field served over plain HTTP',
+        severity: local ? 'low' : 'critical',
         impact:
           'A login form delivered over HTTP can be modified in transit before it ever reaches the user, so ' +
           'even an HTTPS form action does not save it: an attacker rewrites the action to their own server ' +
@@ -167,7 +181,9 @@ function checkForms(html, pageUrl, findings) {
         remediation:
           'Serve every page containing a password field over HTTPS, redirect all HTTP traffic to HTTPS, and ' +
           'enable HSTS so browsers stop attempting HTTP in the first place.',
-        evidence: `Page ${pageUrl} contains an <input type="password"> and was served over HTTP.`,
+        evidence:
+          `Page ${pageUrl} contains an <input type="password"> and was served over HTTP.` +
+          (local ? '\n\nThis is a local address, so it is only a warning about the deployed site.' : ''),
         references: [REF.owaspTls, REF.mozillaWebSecurity, REF.owaspTop10],
         confidence: 'high',
       }),

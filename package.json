@@ -1,7 +1,7 @@
 {
   "name": "sentinel-scanner",
   "version": "1.0.0",
-  "description": "A passive, non-intrusive web application security scanner for authorized security assessments.",
+  "description": "Passive web application security scanner for authorized testing. Zero dependencies, runs anywhere Node does.",
   "type": "module",
   "main": "server/index.js",
   "engines": {
@@ -11,10 +11,12 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "scan": "node bin/sentinel.js"
+    "scan": "node bin/sentinel.js",
+    "ui": "node bin/sentinel.js"
   },
   "bin": {
-    "sentinel": "bin/sentinel.js"
+    "sentinel": "bin/sentinel.js",
+    "sentinel-scanner": "bin/sentinel.js"
   },
   "keywords": [
     "security",
@@ -25,5 +27,17 @@
     "appsec",
     "passive-reconnaissance"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "files": [
+    "bin/",
+    "server/",
+    "public/",
+    "README.md",
+    "LICENSE",
+    ".env.example"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PranavG5/CyberProject.git"
+  }
 }

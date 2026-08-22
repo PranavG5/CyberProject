@@ -17,17 +17,39 @@ const int = (value, fallback, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) =
   return Math.min(Math.max(parsed, min), max);
 };
 
+const host = process.env.HOST || '127.0.0.1';
+
+/**
+ * True when the scanner is reachable only from the machine it runs on.
+ *
+ * This distinction decides whether private targets are allowed, and it is the
+ * honest one. The SSRF guard exists to stop a *shared* scanner being used to
+ * reach networks its users cannot otherwise reach. On a developer's own laptop
+ * there is no such boundary to cross: they already have localhost. Refusing to
+ * scan their dev server there buys no security and blocks the single most
+ * common reason to reach for this tool.
+ *
+ * Bind to anything other than loopback and the calculus changes immediately,
+ * so the protections come straight back on.
+ */
+const isLoopbackHost = /^(127\.\d+\.\d+\.\d+|::1|localhost)$/i.test(host);
+
 export const config = {
   port: int(process.env.PORT, 3000, { min: 1, max: 65535 }),
-  host: process.env.HOST || '127.0.0.1',
+  host,
+
+  /** Reachable only from this machine: private targets are the user's own. */
+  localMode: isLoopbackHost,
 
   /**
-   * When false (the default) the scanner refuses to connect to loopback,
-   * private, link-local, and other reserved address space. This is what stops
-   * the scanner from being turned into a server-side request forgery pivot
-   * against the operator's own internal network or cloud metadata service.
+   * Whether the scanner may connect to loopback, private, link-local, and other
+   * reserved address space.
+   *
+   * Defaults to on in local mode and off otherwise. Setting the environment
+   * variable overrides the default in either direction, so an operator can
+   * lock down a local instance or deliberately open up a lab one.
    */
-  allowPrivateTargets: bool(process.env.ALLOW_PRIVATE_TARGETS, false),
+  allowPrivateTargets: bool(process.env.ALLOW_PRIVATE_TARGETS, isLoopbackHost),
 
   scan: {
     concurrency: int(process.env.SCAN_CONCURRENCY, 4, { min: 1, max: 16 }),

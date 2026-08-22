@@ -7,6 +7,7 @@
  */
 
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ import config from './config.js';
 import { runScan, scan } from './scanner.js';
 import { toMarkdown } from './lib/report.js';
 import { CHECKS } from './checks/index.js';
+import { detectTargets } from './lib/detect.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -57,18 +59,28 @@ const rateLimiter = (() => {
 })();
 
 /**
- * Reject cross-origin requests to the API.
+ * Reject requests to the API that did not come from the scanner's own UI.
  *
- * This server normally binds to localhost, which a malicious page in the user's
- * browser can still reach. Requiring a same-origin (or absent) Origin header
- * stops a random website from driving the scanner behind the user's back.
+ * This server binds to localhost, which a malicious page in the user's browser
+ * can still reach. Two headers are checked because neither alone is enough:
+ *
+ *   - `Origin` catches cross-origin fetch and XHR, but browsers omit it on
+ *     plain GET navigations and subresource loads.
+ *   - `Sec-Fetch-Site` catches exactly those: an <img src> or <script src>
+ *     pointing at the scan endpoint arrives with `cross-site` and no Origin.
+ *     Without this check a hostile page could not read the result, but could
+ *     still make the scanner fire requests at the user's internal network.
+ *
+ * Non-browser clients (curl, the CLI) send neither and are allowed through.
  */
-function isAllowedOrigin(req) {
+function isSameOriginRequest(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return false;
+
   const origin = req.headers.origin;
-  if (!origin) return true; // curl, the CLI, and same-origin GETs send none.
+  if (!origin) return true;
   try {
-    const originHost = new URL(origin).host;
-    return originHost === req.headers.host;
+    return new URL(origin).host === req.headers.host;
   } catch {
     return false;
   }
@@ -187,14 +199,25 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (pathname.startsWith('/api/')) {
-      if (!isAllowedOrigin(req)) {
+      if (!isSameOriginRequest(req)) {
         return sendJson(res, 403, {
           error: 'Cross-origin requests to the scanner API are not allowed.',
         });
       }
 
       if (pathname === '/api/health' && req.method === 'GET') {
-        return sendJson(res, 200, { status: 'ok', version: '1.0.0' });
+        return sendJson(res, 200, {
+          status: 'ok',
+          version: '1.0.0',
+          localMode: config.localMode,
+          allowPrivateTargets: config.allowPrivateTargets,
+        });
+      }
+
+      if (pathname === '/api/detect' && req.method === 'GET') {
+        // Only meaningful when local targets are scannable at all.
+        if (!config.allowPrivateTargets) return sendJson(res, 200, { targets: [] });
+        return sendJson(res, 200, { targets: await detectTargets() });
       }
 
       if (pathname === '/api/checks' && req.method === 'GET') {
@@ -274,14 +297,35 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(config.port, config.host, () => {
   const shown = config.host === '0.0.0.0' ? 'localhost' : config.host;
+  const url = `http://${shown}:${config.port}`;
+
+  const mode = config.localMode
+    ? '  Local mode: your own dev servers (localhost, 127.0.0.1, LAN) can be scanned.\n'
+    : config.allowPrivateTargets
+      ? '  WARNING: bound to a non-loopback address with private targets ENABLED.\n' +
+        '           Anyone who can reach this port can scan your internal network.\n'
+      : '  Shared mode: private and loopback targets are refused.\n';
+
   process.stdout.write(
-    `\n  Sentinel Scanner listening on http://${shown}:${config.port}\n` +
-      `  Scan only systems you own or are explicitly authorized to test.\n` +
-      (config.allowPrivateTargets
-        ? '  WARNING: ALLOW_PRIVATE_TARGETS is enabled — private and loopback addresses are reachable.\n'
-        : '') +
-      '\n',
+    `\n  Sentinel Scanner  ${url}\n\n` +
+      mode +
+      '  Scan only systems you own or are explicitly authorized to test.\n\n',
   );
+
+  if (process.env.SENTINEL_OPEN === '1') openBrowser(url);
 });
+
+/** Open the default browser, best-effort and never fatal. */
+function openBrowser(url) {
+  const command =
+    process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+  try {
+    spawn(command, [url], { stdio: 'ignore', detached: true, shell: process.platform === 'win32' })
+      .on('error', () => {})
+      .unref();
+  } catch {
+    /* A headless box has no browser to open; the URL is printed above. */
+  }
+}
 
 export default server;

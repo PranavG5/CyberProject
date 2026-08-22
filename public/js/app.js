@@ -34,10 +34,13 @@ const el = {
   url: document.getElementById('target-url'),
   authorized: document.getElementById('authorized'),
   consent: document.querySelector('[data-consent]'),
+  consentNote: document.getElementById('consent-note'),
   scanButton: document.getElementById('scan-button'),
   scanLabel: document.querySelector('[data-scan-label]'),
   formError: document.getElementById('form-error'),
   checkToggles: document.getElementById('check-toggles'),
+  suggestions: document.getElementById('suggestions'),
+  suggestionList: document.getElementById('suggestion-list'),
 
   progressPanel: document.getElementById('progress-panel'),
   progressTarget: document.getElementById('progress-target'),
@@ -90,14 +93,51 @@ function hideError() {
 
 /* ------------------------------------------------------------ consent gate */
 
+/**
+ * Recognise a target on the user's own machine.
+ *
+ * Deliberately generous: this only decides whether to ask the authorization
+ * question, and the server makes the real decision again with the full address
+ * checks. Being wrong here shows an unnecessary checkbox at worst.
+ */
+function looksLocal(value) {
+  const host = String(value)
+    .trim()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    .split(/[/?#]/)[0]
+    .replace(/:\d+$/, '')
+    .replace(/^\[|\]$/g, '')
+    .toLowerCase();
+
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '::1' || host === '0.0.0.0') return true;
+  if (/\.(local|internal|test|localdomain)$/.test(host)) return true;
+  if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  return false;
+}
+
+/**
+ * A local target needs no authorization statement: you cannot lack permission
+ * to scan your own machine. Asking anyway is how consent prompts become
+ * something people click through without reading.
+ */
 function syncConsent() {
-  const ok = el.authorized.checked;
+  const local = looksLocal(el.url.value);
+  const ok = local || el.authorized.checked;
+
   el.scanButton.disabled = !ok || state.scanning;
   el.consent.dataset.invalid = 'false';
+  el.consent.dataset.waived = String(local);
+  el.consentNote.hidden = !local;
+  el.authorized.required = !local;
+
   if (ok) hideError();
 }
 
 el.authorized.addEventListener('change', syncConsent);
+el.url.addEventListener('input', syncConsent);
 
 /* ------------------------------------------------------------ check picker */
 
@@ -119,6 +159,41 @@ async function loadChecks() {
     }
   } catch {
     el.checkToggles.append(node('p', { className: 'help', text: 'Could not load the check list.' }));
+  }
+}
+
+/**
+ * Offer whatever is already running on this machine as a one-click target.
+ * Typing a URL is small friction, but it is the friction that sits between a
+ * developer and ever running the tool at all.
+ */
+async function loadSuggestions() {
+  try {
+    const response = await fetch('/api/detect');
+    const { targets } = await response.json();
+    if (!targets?.length) return;
+
+    clear(el.suggestionList);
+    for (const target of targets) {
+      const button = node('button', {
+        className: 'suggestion',
+        attrs: { type: 'button', title: target.hint },
+      }, [
+        node('span', { text: target.url }),
+        node('span', { className: 'suggestion-hint', text: target.hint }),
+      ]);
+      button.addEventListener('click', () => {
+        el.url.value = target.url;
+        // Setting .value programmatically fires no input event, so the consent
+        // gate would not re-evaluate on its own.
+        syncConsent();
+        el.url.focus();
+      });
+      el.suggestionList.append(button);
+    }
+    el.suggestions.hidden = false;
+  } catch {
+    /* Detection is a convenience; its absence changes nothing. */
   }
 }
 
@@ -349,7 +424,10 @@ function startScan(url, checks) {
   setScanning(true);
   el.reportPanel.hidden = true;
 
-  const params = new URLSearchParams({ url, authorized: 'true' });
+  const params = new URLSearchParams({
+    url,
+    authorized: String(el.authorized.checked),
+  });
   if (checks.length) params.set('checks', checks.join(','));
 
   const source = new EventSource(`/api/scan/stream?${params}`);
@@ -443,7 +521,7 @@ el.form.addEventListener('submit', (event) => {
     return;
   }
 
-  if (!el.authorized.checked) {
+  if (!el.authorized.checked && !looksLocal(url)) {
     el.consent.dataset.invalid = 'true';
     showError('Confirm you are authorized to test this target before scanning.');
     el.authorized.focus();
@@ -549,3 +627,4 @@ el.themeToggle.addEventListener('click', () => {
 applyTheme(localStorage.getItem(THEME_KEY));
 syncConsent();
 loadChecks();
+loadSuggestions();

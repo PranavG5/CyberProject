@@ -8,13 +8,16 @@ open directory listings — and explains each finding in plain language with a
 concrete fix. It is built for developers who need to audit their own sites
 without first becoming security specialists.
 
-```
-npm start          # web UI on http://127.0.0.1:3000
-npm test           # 52 tests, no network required
-node bin/sentinel.js example.com --i-am-authorized
+```bash
+npx sentinel-scanner                    # opens the UI, finds your dev server
+npx sentinel-scanner localhost:3000     # scan it straight from the terminal
 ```
 
-No dependencies. Node 20 or newer. Nothing to install.
+No install, no config, no dependencies. Node 20 or newer.
+
+Scanning your own machine needs nothing else — no flags, no checkbox. You
+cannot lack permission to test a server running on your own laptop, so Sentinel
+does not ask. Scanning anything else requires you to say you are allowed to.
 
 ---
 
@@ -64,43 +67,71 @@ externally observable checks did not fire.
 
 ---
 
-## Getting started
+## Ways to run it
 
-Requires Node.js 20+. There is nothing to install — Sentinel has no runtime
-dependencies.
+Pick whichever fits. They all use the same engine.
+
+### 1. No install — `npx`
 
 ```bash
-git clone <this repository>
-cd CyberProject
-npm start
+npx sentinel-scanner                              # UI, with your dev server pre-detected
+npx sentinel-scanner localhost:3000               # scan a local dev server
+npx sentinel-scanner example.com --i-am-authorized
 ```
 
-Then open <http://127.0.0.1:3000>, enter a URL, tick the authorization box, and
-start the scan. Progress streams live and the report appears when it finishes.
-
-### Command line
+Not published to npm yet? Run it straight from the repository:
 
 ```bash
-# Basic scan
-node bin/sentinel.js example.com --i-am-authorized
+npx github:PranavG5/CyberProject localhost:3000
+```
 
-# Fail a CI build on anything high or above
-node bin/sentinel.js https://staging.example.com --i-am-authorized --fail-on high
+### 2. Cloned repository
 
-# Write a Markdown report for a ticket
-node bin/sentinel.js example.com --i-am-authorized --format markdown --out report.md
+```bash
+git clone https://github.com/PranavG5/CyberProject.git
+cd CyberProject
+npm start          # UI on http://127.0.0.1:3000
+npm test           # 60 tests, no network required
+```
 
-# Run a subset of checks
-node bin/sentinel.js example.com --i-am-authorized --checks security-headers,tls
+### 3. Continuous checking in GitHub Actions
 
-node bin/sentinel.js --list-checks
-node bin/sentinel.js --help
+Catches the regressions that matter most — a certificate about to lapse, a
+header dropped in a refactor, a `.env` that made it into a build.
+
+```yaml
+- uses: PranavG5/CyberProject@main
+  with:
+    url: https://example.com
+    fail-on: critical      # tighten to 'high' once the backlog is clear
+```
+
+The report lands in the job summary and the grade is available as
+`steps.<id>.outputs.grade`. A complete workflow is in
+[`examples/security-scan.yml`](examples/security-scan.yml).
+
+### 4. Docker
+
+```bash
+docker build -t sentinel .
+docker run --rm sentinel example.com --i-am-authorized
+```
+
+### 5. Terminal, in more detail
+
+```bash
+sentinel --detect                                  # what is running locally
+sentinel localhost:5173                            # scan a dev server
+sentinel https://staging.example.com --i-am-authorized --fail-on high
+sentinel example.com --i-am-authorized --format markdown --out report.md
+sentinel example.com --i-am-authorized --checks security-headers,tls
+sentinel --help
 ```
 
 Exit codes: `0` success, `1` scan failed or `--fail-on` threshold breached,
 `2` usage error or authorization not confirmed.
 
-### HTTP API
+### 6. HTTP API
 
 ```bash
 # Blocking scan, full JSON report
@@ -114,11 +145,34 @@ curl -N 'http://127.0.0.1:3000/api/scan/stream?url=example.com&authorized=true'
 
 | Endpoint | Method | Purpose |
 | --- | --- | --- |
-| `/api/health` | GET | Liveness probe |
+| `/api/health` | GET | Liveness probe and current mode |
 | `/api/checks` | GET | List available checks |
+| `/api/detect` | GET | Dev servers and project URLs found locally |
 | `/api/scan` | POST | Run a scan, return the report (`format: "markdown"` optional) |
 | `/api/scan/stream` | GET | Run a scan, stream progress as SSE |
 | `/api/report/markdown` | POST | Render a completed report as Markdown |
+
+---
+
+## Local mode
+
+When Sentinel is bound to a loopback address — which is the default, and what
+every command above does — it runs in **local mode**:
+
+- `localhost`, `127.0.0.1`, and LAN addresses are valid targets.
+- A bare host defaults to `http://`, because dev servers rarely have TLS.
+- No authorization statement is required for those targets.
+- Findings stay relevant: plain HTTP on localhost is reported as expected
+  rather than critical, and email DNS records are skipped entirely.
+
+Bind to anything else and all of that reverses: private targets are refused and
+every scan needs explicit authorization. That switch is the honest one. The SSRF
+protections exist to stop a *shared* scanner reaching networks its users cannot
+otherwise reach; on your own laptop there is no boundary to cross, and making
+you tick a box to scan your own dev server would only teach you to tick boxes
+without reading them.
+
+Override in either direction with `ALLOW_PRIVATE_TARGETS`.
 
 ---
 
@@ -196,9 +250,12 @@ requests (80 by default), wall-clock duration (120s), and per-request timeout
 truncated. The failure mode that matters is not a slow scan, it is a scan that
 keeps hammering someone's server.
 
-**The server itself.** Binds to `127.0.0.1` by default. Rejects cross-origin API
-requests, so a malicious page in your browser cannot drive the scanner behind
-your back. Rate limits scans per client. Serves its own UI under a strict CSP —
+**The server itself.** Binds to `127.0.0.1` by default. Rejects any API request
+that is not same-origin, checking both `Origin` and `Sec-Fetch-Site` — the
+second matters because a hostile page can point an `<img src>` at the scan
+endpoint with no `Origin` header at all, and while it could not read the result
+it could still make the scanner fire requests at your internal network. Rate
+limits scans per client. Serves its own UI under a strict CSP —
 it seemed only fair to hold the tool to the standard it measures.
 
 **The report renderer.** Finding evidence contains text copied verbatim out of
@@ -217,7 +274,7 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | --- | --- | --- |
 | `PORT` | `3000` | Web UI / API port |
 | `HOST` | `127.0.0.1` | Bind address |
-| `ALLOW_PRIVATE_TARGETS` | `false` | Permit private and loopback targets |
+| `ALLOW_PRIVATE_TARGETS` | local mode | Permit private and loopback targets. Defaults on when bound to loopback, off otherwise |
 | `SCAN_CONCURRENCY` | `4` | Max simultaneous requests to a target |
 | `SCAN_REQUEST_DELAY_MS` | `150` | Minimum gap between requests |
 | `SCAN_TIMEOUT_MS` | `10000` | Per-request timeout |
@@ -225,9 +282,9 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | `SCAN_MAX_DURATION_MS` | `120000` | Wall-clock budget per scan |
 | `SCAN_USER_AGENT` | identifies Sentinel | Sent on every request |
 
-> `ALLOW_PRIVATE_TARGETS=true` disables the SSRF protections described above.
-> Only enable it on an isolated lab network you control, and never on a host
-> reachable by anyone else.
+> Setting `ALLOW_PRIVATE_TARGETS=true` while bound to a non-loopback address
+> disables the SSRF protections described above for everyone who can reach the
+> port. Only do that on an isolated lab network you control.
 
 Sentinel identifies itself honestly in the `User-Agent` on every request.
 Disguising a scanner as a browser makes life harder for the people running the
@@ -248,11 +305,15 @@ server/
     rate-limiter.js   Concurrency queue and per-scan request budget
     target.js         URL parsing and normalization
     findings.js       Finding model, severity taxonomy, scoring, references
+    detect.js         Finds local dev servers and project URLs
     parse.js          Header and HTML parsing helpers
     report.js         Markdown and text renderers
   checks/             One module per check, each exporting { id, title, run }
 public/               Zero-build frontend (vanilla ES modules)
-bin/sentinel.js       CLI
+bin/sentinel.js       CLI and UI launcher
+action.yml            GitHub Action (composite)
+Dockerfile            Container entry point
+examples/             Copy-paste CI workflow
 test/                 node:test suite, fully offline
 ```
 

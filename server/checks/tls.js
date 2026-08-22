@@ -333,17 +333,28 @@ function checkNegotiatedCipher(tlsInfo, findings) {
 async function checkHttpRedirect(ctx, findings) {
   const target = ctx.target;
   if (!target.isHttps) {
+    // Plain HTTP on a local dev server is the normal way to work, not a
+    // defect. Worth a note so the production deployment gets checked, but
+    // reporting it as High here would just train people to ignore the tool.
+    const local = target.isLocal;
     findings.push(
       createFinding({
         check: 'tls',
-        title: 'Site was scanned over plain HTTP',
-        severity: 'high',
-        impact:
-          'All traffic to this site travels unencrypted. Anyone on the network path can read every page, ' +
-          'every form submission, and every cookie, and can modify responses in transit to inject content.',
-        remediation:
-          'Obtain a certificate (Let\'s Encrypt is free and automatable), serve the site over HTTPS, redirect ' +
-          'all HTTP requests to HTTPS with a 301, and then enable HSTS.',
+        title: local
+          ? 'Local server runs over plain HTTP (expected in development)'
+          : 'Site was scanned over plain HTTP',
+        severity: local ? 'info' : 'high',
+        impact: local
+          ? 'This is a local address, so unencrypted HTTP is normal for development and nothing is exposed ' +
+            'to the network. It does mean this scan could not check anything TLS-related, so run the scan ' +
+            'again against your staging or production URL to cover certificates, HSTS, and redirects.'
+          : 'All traffic to this site travels unencrypted. Anyone on the network path can read every page, ' +
+            'every form submission, and every cookie, and can modify responses in transit to inject content.',
+        remediation: local
+          ? 'No action needed locally. Before shipping, confirm the deployed site serves HTTPS, redirects ' +
+            'HTTP to HTTPS with a 301, and sends an HSTS header.'
+          : 'Obtain a certificate (Let\'s Encrypt is free and automatable), serve the site over HTTPS, ' +
+            'redirect all HTTP requests to HTTPS with a 301, and then enable HSTS.',
         evidence: `Target URL: ${target.url.toString()}`,
         references: [REF.owaspTls, REF.mozillaWebSecurity],
         confidence: 'high',
