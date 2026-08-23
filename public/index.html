@@ -126,6 +126,66 @@
         </form>
       </section>
 
+      <section id="verify-panel" class="panel verify" aria-labelledby="verify-heading" hidden>
+        <h2 id="verify-heading" class="panel-title">
+          Prove you control <span id="verify-domain" class="mono"></span>
+        </h2>
+        <p class="help verify-intro">
+          This is a shared instance, so it only scans domains whose owner has asked it to. Pick
+          either method — you only have to do this once per domain.
+        </p>
+
+        <div class="verify-methods">
+          <div class="verify-method">
+            <h3 class="verify-method-title">
+              <span class="verify-badge">1</span> Add a DNS record
+            </h3>
+            <p class="help">Recommended. Works even if the site is not reachable yet.</p>
+            <dl class="verify-fields">
+              <dt>Type</dt>
+              <dd><code>TXT</code></dd>
+              <dt>Name</dt>
+              <dd>
+                <code id="verify-dns-name"></code>
+                <button class="copy" type="button" data-copy="verify-dns-name">Copy</button>
+              </dd>
+              <dt>Value</dt>
+              <dd>
+                <code id="verify-dns-value"></code>
+                <button class="copy" type="button" data-copy="verify-dns-value">Copy</button>
+              </dd>
+            </dl>
+          </div>
+
+          <div class="verify-method">
+            <h3 class="verify-method-title">
+              <span class="verify-badge">2</span> Or upload a file
+            </h3>
+            <p class="help">Faster if you can deploy. No DNS changes needed.</p>
+            <dl class="verify-fields">
+              <dt>Path</dt>
+              <dd>
+                <code id="verify-file-path"></code>
+                <button class="copy" type="button" data-copy="verify-file-path">Copy</button>
+              </dd>
+              <dt>Contents</dt>
+              <dd>
+                <code id="verify-file-contents"></code>
+                <button class="copy" type="button" data-copy="verify-file-contents">Copy</button>
+              </dd>
+            </dl>
+          </div>
+        </div>
+
+        <div class="verify-actions">
+          <button id="verify-check" class="button primary" type="button">
+            <span data-verify-label>I&rsquo;ve done it &mdash; check now</span>
+          </button>
+          <button id="verify-cancel" class="button ghost" type="button">Cancel</button>
+        </div>
+        <p id="verify-message" class="verify-message" role="status" hidden></p>
+      </section>
+
       <section id="progress-panel" class="panel" aria-labelledby="progress-heading" hidden>
         <h2 id="progress-heading" class="panel-title">
           Scanning <span id="progress-target" class="mono"></span>

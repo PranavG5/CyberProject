@@ -20,6 +20,18 @@ import { runScan, scan } from './scanner.js';
 import { toMarkdown } from './lib/report.js';
 import { CHECKS } from './checks/index.js';
 import { detectTargets } from './lib/detect.js';
+import { parseTarget } from './lib/target.js';
+import {
+  COOKIE_NAME,
+  challengeFor,
+  checkOwnership,
+  grantCookie,
+  grantCovers,
+  issueGrant,
+  parseCookies,
+  readGrant,
+  verificationAvailable,
+} from './lib/verification.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -196,6 +208,55 @@ async function handleScanStream(req, res, query) {
   }
 }
 
+
+/**
+ * Decide whether this request may scan this target.
+ *
+ * Returns null to proceed, or a payload describing what the caller must do
+ * first. A public instance is where this matters: without it, anyone can point
+ * the deployment at a third party and it is the operator who has to answer for
+ * the traffic. On a laptop the whole thing is skipped, because the only person
+ * you would be protecting the user from is themselves.
+ *
+ * @returns {{status: number, body: object} | null}
+ */
+function verificationGate(req, rawUrl) {
+  if (!config.requireVerification) return null;
+
+  if (!verificationAvailable()) {
+    return {
+      status: 503,
+      body: {
+        error:
+          'This instance requires domain verification but has no SENTINEL_SECRET configured, ' +
+          'so no verification could ever succeed. The operator needs to set one.',
+        code: 'NO_SECRET',
+        operatorHint:
+          'Generate with: openssl rand -hex 32 — then set SENTINEL_SECRET in the deployment environment.',
+      },
+    };
+  }
+
+  let hostname;
+  try {
+    hostname = parseTarget(rawUrl, { allowPrivate: config.allowPrivateTargets }).hostname;
+  } catch {
+    return null; // Let the scanner produce the real parse error.
+  }
+
+  const granted = readGrant(parseCookies(req.headers.cookie)[COOKIE_NAME]);
+  if (grantCovers(granted, hostname)) return null;
+
+  return {
+    status: 403,
+    body: {
+      error: `Prove you control ${hostname} before scanning it.`,
+      code: 'VERIFICATION_REQUIRED',
+      challenge: challengeFor(hostname),
+    },
+  };
+}
+
 /**
  * Handle one request. Exported so both entry points share this exact code.
  *
@@ -220,6 +281,8 @@ export async function handleRequest(req, res) {
           version: '1.0.0',
           localMode: config.localMode,
           allowPrivateTargets: config.allowPrivateTargets,
+          requireVerification: config.requireVerification,
+          verificationAvailable: verificationAvailable(),
         });
       }
 
@@ -235,6 +298,65 @@ export async function handleRequest(req, res) {
         });
       }
 
+      // Show the challenge for a target without attempting to check it yet.
+      if (pathname === '/api/verify/challenge' && req.method === 'GET') {
+        if (!verificationAvailable()) {
+          return sendJson(res, 503, { error: 'Verification is not configured on this instance.' });
+        }
+        const target = url.searchParams.get('url');
+        if (!target) return sendJson(res, 400, { error: 'Pass a url to build a challenge for.' });
+        try {
+          const { hostname } = parseTarget(target, { allowPrivate: config.allowPrivateTargets });
+          return sendJson(res, 200, { challenge: challengeFor(hostname) });
+        } catch (error) {
+          return sendJson(res, 400, { error: error.message });
+        }
+      }
+
+      // Check the proof and, on success, hand back a signed grant.
+      if (pathname === '/api/verify' && req.method === 'POST') {
+        if (!verificationAvailable()) {
+          return sendJson(res, 503, { error: 'Verification is not configured on this instance.' });
+        }
+        const body = await readJsonBody(req);
+        if (!body.url) return sendJson(res, 400, { error: 'Pass the url you are verifying.' });
+
+        let hostname;
+        try {
+          ({ hostname } = parseTarget(body.url, { allowPrivate: config.allowPrivateTargets }));
+        } catch (error) {
+          return sendJson(res, 400, { error: error.message });
+        }
+
+        const result = await checkOwnership(hostname);
+        if (!result.verified) {
+          return sendJson(res, 400, {
+            verified: false,
+            error:
+              `Could not find the verification token for ${result.domain}. DNS changes can take a ` +
+              'few minutes to propagate — wait a moment and try again.',
+            challenge: challengeFor(hostname),
+          });
+        }
+
+        const existing = readGrant(parseCookies(req.headers.cookie)[COOKIE_NAME]);
+        res.setHeader('set-cookie', grantCookie(issueGrant([result.domain], existing)));
+        return sendJson(res, 200, {
+          verified: true,
+          domain: result.domain,
+          method: result.method,
+        });
+      }
+
+      // Which domains this browser has already proven.
+      if (pathname === '/api/verify/status' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          required: config.requireVerification,
+          available: verificationAvailable(),
+          domains: readGrant(parseCookies(req.headers.cookie)[COOKIE_NAME]),
+        });
+      }
+
       const clientKey = req.socket.remoteAddress || 'unknown';
 
       if (pathname === '/api/scan/stream' && req.method === 'GET') {
@@ -244,6 +366,8 @@ export async function handleRequest(req, res) {
             error: `Too many scans. Try again in ${Math.ceil(verdict.retryAfterMs / 1000)}s.`,
           });
         }
+        const streamGate = verificationGate(req, url.searchParams.get('url'));
+        if (streamGate) return sendJson(res, streamGate.status, streamGate.body);
         return handleScanStream(req, res, url.searchParams);
       }
 
@@ -255,6 +379,8 @@ export async function handleRequest(req, res) {
           });
         }
         const body = await readJsonBody(req);
+        const scanGate = verificationGate(req, body.url);
+        if (scanGate) return sendJson(res, scanGate.status, scanGate.body);
         const report = await scan({
           url: body.url,
           authorized: body.authorized === true,

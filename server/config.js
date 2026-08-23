@@ -70,6 +70,29 @@ export const config = {
   hosted: isManagedRuntime,
 
   /**
+   * Signing key for domain-ownership challenges and grants.
+   *
+   * Must be stable: a serverless deployment recomputes challenge tokens on
+   * every cold start, so a rotating key would invalidate DNS records users
+   * already added. Only needed where verification runs, which is hosted
+   * instances; a laptop never asks anyone to prove anything.
+   */
+  get secret() {
+    // A getter rather than a captured value: read at point of use, so a secret
+    // injected after module load still takes effect, and so tests can exercise
+    // the missing-secret path without defeating the module cache.
+    return process.env.SENTINEL_SECRET || null;
+  },
+
+  /**
+   * Require proof of control over a domain before scanning it.
+   *
+   * On by default wherever the public can reach the instance, and off on a
+   * laptop, where the only person being protected from is yourself.
+   */
+  requireVerification: bool(process.env.REQUIRE_VERIFICATION, isManagedRuntime),
+
+  /**
    * Whether the scanner may connect to loopback, private, link-local, and other
    * reserved address space.
    *

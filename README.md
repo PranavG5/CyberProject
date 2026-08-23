@@ -91,7 +91,7 @@ npx github:PranavG5/CyberProject localhost:3000
 git clone https://github.com/PranavG5/CyberProject.git
 cd CyberProject
 npm start          # UI on http://127.0.0.1:3000
-npm test           # 60 tests, no network required
+npm test           # 86 tests, no network required
 ```
 
 ### 3. Continuous checking in GitHub Actions
@@ -180,26 +180,71 @@ deployment would fall through to the `127.0.0.1` default, decide it was a
 developer's laptop, and hand every visitor the ability to scan private address
 space and the platform's own instance metadata endpoint.
 
-### Before you make one public
+### Set SENTINEL_SECRET
+
+A hosted instance requires one environment variable:
+
+```bash
+openssl rand -hex 32     # paste the result as SENTINEL_SECRET
+```
+
+It signs the domain-ownership challenges described below. Without it the
+instance refuses every scan and says so, rather than issuing challenges no one
+could ever satisfy. It must stay stable — rotating it invalidates DNS records
+people have already published.
+
+---
+
+## Domain verification
 
 A public scanner is a request-forgery proxy with your name on it. Anyone can
-point it at a third party, and it is your infrastructure's IP in that party's
-logs and your account that receives the abuse report. The SSRF guard stops it
-reaching *internal* networks; it does nothing about scanning arbitrary public
-sites, because that is the tool's actual purpose.
+point it at a third party, and it is your IP in that party's logs and your
+account receiving the abuse report. The SSRF guard stops it reaching *internal*
+networks; it deliberately does nothing about scanning arbitrary *public* sites,
+because that is the tool's whole purpose.
 
-Before exposing an instance to people you do not know, add:
+So a hosted instance scans a domain only after someone proves they control it.
 
-- **Proof of control over the target.** A DNS TXT record or a token file the
-  scanner fetches before agreeing to scan a domain. This is the real fix, and
-  nothing else substitutes for it.
-- **Durable rate limiting.** The built-in limiter is per-process memory, which
-  on serverless means roughly no limit at all — every cold start is a new
-  counter. Use a shared store.
-- **Logging** of who scanned what, so an abuse report can be answered.
+The user picks either method:
 
-Keeping it private (`vercel deploy` without a public alias, or behind Vercel
-Authentication) avoids all of this.
+| Method | What to publish |
+| --- | --- |
+| DNS | `TXT` at `_sentinel.example.com` with value `sentinel-verify=<token>` |
+| File | `/.well-known/sentinel-verify.txt` containing `<token>` |
+
+DNS is checked first — it cannot be satisfied by someone who merely has write
+access to a path on shared hosting. Both are accepted at the registrable
+domain, so proving `example.com` once covers `www.` and every other subdomain.
+
+### It needs no database
+
+That matters more than it sounds, because a serverless deployment has neither
+persistent storage nor shared memory between invocations.
+
+- **Challenge tokens are derived, not stored.** The token is
+  `HMAC(secret, domain)`, so it is stable across cold starts and unguessable
+  without the secret. A record published on Monday still matches on Friday,
+  from a different machine, with nothing written down anywhere.
+- **Grants are signed, not stored.** A completed verification lives in the
+  user's own cookie, authenticated by the same secret and expiring after 30
+  days. Tampering with either the payload or the signature invalidates it.
+
+No KV store, no cleanup job, no state to lose.
+
+### What it does not solve
+
+- **Rate limiting.** The built-in limiter is per-process memory, which on
+  serverless means roughly no limit at all — every cold start is a fresh
+  counter. Verification bounds abuse to domains someone actually controls,
+  which is the larger problem, but a shared store is still the right answer for
+  request volume.
+- **Logging.** Nothing records who scanned what. Add it if you need to answer
+  an abuse report.
+
+Verification never applies locally: `REQUIRE_VERIFICATION` defaults off when
+you are bound to loopback, so `npx sentinel-scanner localhost:3000` stays a
+single command with nothing to prove. Keeping an instance private (Vercel
+Authentication) sidesteps all of this too.
 
 ---
 
@@ -323,7 +368,10 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | --- | --- | --- |
 | `PORT` | `3000` | Web UI / API port |
 | `HOST` | `127.0.0.1` | Bind address |
-| `ALLOW_PRIVATE_TARGETS` | local mode | Permit private and loopback targets. Defaults on when bound to loopback, off otherwise |
+| `SENTINEL_SECRET` | – | Signs verification challenges and grants. Required on a public instance |
+| `REQUIRE_VERIFICATION` | hosted | Require proof of domain control before scanning |
+| `ALLOW_PRIVATE_TARGETS` | local mode | Permit private and loopback targets. Defaults on when bound to loopback, off otherwise. Ignored when hosted |
+| `ALLOW_PRIVATE_TARGETS_UNSAFE` | `false` | The only way to reach private addresses from a hosted instance. Isolated labs only |
 | `SCAN_CONCURRENCY` | `4` | Max simultaneous requests to a target |
 | `SCAN_REQUEST_DELAY_MS` | `150` | Minimum gap between requests |
 | `SCAN_TIMEOUT_MS` | `10000` | Per-request timeout |
@@ -345,7 +393,8 @@ target, and scanning in good faith means being identifiable.
 
 ```
 server/
-  index.js            HTTP server: static UI, JSON API, SSE stream
+  app.js              Router shared by the local server and the serverless function
+  index.js            Local entry point: binds a port, opens a browser
   scanner.js          Orchestrator; emits scan progress as an async generator
   config.js           Environment-driven configuration
   lib/
@@ -355,11 +404,14 @@ server/
     target.js         URL parsing and normalization
     findings.js       Finding model, severity taxonomy, scoring, references
     detect.js         Finds local dev servers and project URLs
+    verification.js   Stateless domain-ownership proofs and signed grants
+    domain.js         Registrable-domain resolution
     parse.js          Header and HTML parsing helpers
     report.js         Markdown and text renderers
   checks/             One module per check, each exporting { id, title, run }
 public/               Zero-build frontend (vanilla ES modules)
 bin/sentinel.js       CLI and UI launcher
+api/[...path].js      Vercel serverless entry point
 action.yml            GitHub Action (composite)
 Dockerfile            Container entry point
 examples/             Copy-paste CI workflow

@@ -34,6 +34,12 @@ const state = {
    * error after the fact.
    */
   localMode: false,
+  /** Whether this instance makes callers prove they control a domain. */
+  requireVerification: false,
+  /** Domains this browser has already proven, from the signed grant cookie. */
+  grantedDomains: [],
+  /** The scan to resume once verification succeeds. */
+  pendingScan: null,
 };
 
 const el = {
@@ -46,6 +52,16 @@ const el = {
   scanLabel: document.querySelector('[data-scan-label]'),
   formError: document.getElementById('form-error'),
   checkToggles: document.getElementById('check-toggles'),
+  verifyPanel: document.getElementById('verify-panel'),
+  verifyDomain: document.getElementById('verify-domain'),
+  verifyDnsName: document.getElementById('verify-dns-name'),
+  verifyDnsValue: document.getElementById('verify-dns-value'),
+  verifyFilePath: document.getElementById('verify-file-path'),
+  verifyFileContents: document.getElementById('verify-file-contents'),
+  verifyCheck: document.getElementById('verify-check'),
+  verifyCancel: document.getElementById('verify-cancel'),
+  verifyLabel: document.querySelector('[data-verify-label]'),
+  verifyMessage: document.getElementById('verify-message'),
   suggestions: document.getElementById('suggestions'),
   suggestionList: document.getElementById('suggestion-list'),
 
@@ -182,11 +198,136 @@ async function loadMode() {
     const response = await fetch('/api/health');
     const health = await response.json();
     state.localMode = health.localMode === true && health.allowPrivateTargets === true;
+    state.requireVerification = health.requireVerification === true;
   } catch {
     state.localMode = false; // Fail closed: ask for authorization.
   }
   syncConsent();
+
+  if (state.requireVerification) await refreshGrants();
 }
+
+/** Load the list of domains this browser has already proven. */
+async function refreshGrants() {
+  try {
+    const response = await fetch('/api/verify/status');
+    const status = await response.json();
+    state.grantedDomains = Array.isArray(status.domains) ? status.domains : [];
+  } catch {
+    state.grantedDomains = [];
+  }
+}
+
+/* -------------------------------------------------------- verification flow */
+
+function showVerifyMessage(text, tone) {
+  el.verifyMessage.textContent = text;
+  el.verifyMessage.dataset.tone = tone;
+  el.verifyMessage.hidden = false;
+}
+
+function renderChallenge(challenge) {
+  el.verifyDomain.textContent = challenge.domain;
+  el.verifyDnsName.textContent = challenge.dns.name;
+  el.verifyDnsValue.textContent = challenge.dns.value;
+  el.verifyFilePath.textContent = challenge.file.path;
+  el.verifyFileContents.textContent = challenge.file.contents;
+  el.verifyMessage.hidden = true;
+  el.verifyPanel.hidden = false;
+  el.verifyPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/**
+ * Ask the server what this target would require.
+ *
+ * Done before opening the event stream rather than after: EventSource surfaces
+ * an HTTP error as a bare onerror with no access to the response body, so a
+ * 403 carrying the challenge would arrive as an unexplained connection failure.
+ *
+ * @returns {Promise<boolean>} true when the scan may proceed
+ */
+async function ensureVerified(url) {
+  if (!state.requireVerification) return true;
+
+  let challenge;
+  try {
+    const response = await fetch(`/api/verify/challenge?url=${encodeURIComponent(url)}`);
+    const data = await response.json();
+    if (!response.ok) {
+      showError(data.error || 'Could not prepare verification for that URL.');
+      return false;
+    }
+    challenge = data.challenge;
+  } catch {
+    showError('Could not reach the verification service.');
+    return false;
+  }
+
+  if (state.grantedDomains.includes(challenge.domain)) return true;
+
+  state.pendingScan = url;
+  renderChallenge(challenge);
+  return false;
+}
+
+async function runVerification() {
+  if (!state.pendingScan) return;
+
+  el.verifyCheck.disabled = true;
+  el.verifyLabel.textContent = 'Checking…';
+
+  try {
+    const response = await fetch('/api/verify', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: state.pendingScan }),
+    });
+    const data = await response.json();
+
+    if (data.verified) {
+      showVerifyMessage(`Verified ${data.domain} via ${data.method}. Starting the scan…`, 'success');
+      await refreshGrants();
+      const url = state.pendingScan;
+      state.pendingScan = null;
+      setTimeout(() => {
+        el.verifyPanel.hidden = true;
+        startScan(url, selectedChecks());
+      }, 700);
+      return;
+    }
+
+    showVerifyMessage(data.error || 'Verification did not succeed yet.', 'error');
+  } catch {
+    showVerifyMessage('Could not reach the verification service.', 'error');
+  } finally {
+    el.verifyCheck.disabled = false;
+    el.verifyLabel.textContent = 'I\u2019ve done it \u2014 check now';
+  }
+}
+
+el.verifyCheck.addEventListener('click', runVerification);
+el.verifyCancel.addEventListener('click', () => {
+  state.pendingScan = null;
+  el.verifyPanel.hidden = true;
+});
+
+// One delegated handler for every copy button in the panel.
+el.verifyPanel.addEventListener('click', async (event) => {
+  const button = event.target.closest('.copy');
+  if (!button) return;
+  const source = document.getElementById(button.dataset.copy);
+  if (!source) return;
+  try {
+    await navigator.clipboard.writeText(source.textContent);
+    const original = button.textContent;
+    button.textContent = 'Copied';
+    setTimeout(() => {
+      button.textContent = original;
+    }, 1400);
+  } catch {
+    showVerifyMessage('Could not copy. Select the text manually.', 'error');
+  }
+});
 
 async function loadSuggestions() {
   try {
@@ -555,7 +696,10 @@ el.form.addEventListener('submit', (event) => {
     return;
   }
 
-  startScan(url, checks);
+  el.verifyPanel.hidden = true;
+  ensureVerified(url).then((ok) => {
+    if (ok) startScan(url, checks);
+  });
 });
 
 /* -------------------------------------------------------------- exports */

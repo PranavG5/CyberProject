@@ -11,6 +11,7 @@
 import dns from 'node:dns/promises';
 
 import { createFinding, REF } from '../lib/findings.js';
+import { registrableDomain } from '../lib/domain.js';
 
 /**
  * Look up records, distinguishing "the domain has none" from "we could not
@@ -53,25 +54,6 @@ async function resolve(hostname, type, timeoutMs = 5000) {
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** Reduce a hostname to its registrable domain, well enough for record lookups. */
-function registrableDomain(hostname) {
-  const labels = hostname.split('.').filter(Boolean);
-  if (labels.length <= 2) return hostname;
-
-  // Handle the common multi-part public suffixes without shipping a full PSL.
-  const twoLevelSuffixes = new Set([
-    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk', 'sch.uk',
-    'com.au', 'net.au', 'org.au', 'edu.au', 'gov.au',
-    'co.nz', 'net.nz', 'org.nz', 'govt.nz',
-    'co.za', 'org.za', 'com.br', 'com.mx', 'com.ar', 'co.in', 'net.in', 'org.in',
-    'co.jp', 'or.jp', 'ne.jp', 'ac.jp', 'go.jp',
-    'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'com.sg', 'com.hk', 'com.tr', 'com.tw',
-  ]);
-
-  const lastTwo = labels.slice(-2).join('.');
-  return twoLevelSuffixes.has(lastTwo) ? labels.slice(-3).join('.') : lastTwo;
 }
 
 function checkSpf(records, domain, hasMx, findings) {
