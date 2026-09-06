@@ -301,7 +301,14 @@ export async function handleRequest(req, res) {
       // Show the challenge for a target without attempting to check it yet.
       if (pathname === '/api/verify/challenge' && req.method === 'GET') {
         if (!verificationAvailable()) {
-          return sendJson(res, 503, { error: 'Verification is not configured on this instance.' });
+          return sendJson(res, 503, {
+            error:
+              'This instance requires domain verification but has no SENTINEL_SECRET configured, ' +
+              'so no verification could ever succeed.',
+            code: 'NO_SECRET',
+            operatorHint:
+              'Generate with: openssl rand -hex 32 — then set SENTINEL_SECRET in the deployment environment.',
+          });
         }
         const target = url.searchParams.get('url');
         if (!target) return sendJson(res, 400, { error: 'Pass a url to build a challenge for.' });
@@ -316,7 +323,12 @@ export async function handleRequest(req, res) {
       // Check the proof and, on success, hand back a signed grant.
       if (pathname === '/api/verify' && req.method === 'POST') {
         if (!verificationAvailable()) {
-          return sendJson(res, 503, { error: 'Verification is not configured on this instance.' });
+          return sendJson(res, 503, {
+            error: 'This instance has no SENTINEL_SECRET configured, so verification cannot succeed.',
+            code: 'NO_SECRET',
+            operatorHint:
+              'Generate with: openssl rand -hex 32 — then set SENTINEL_SECRET in the deployment environment.',
+          });
         }
         const body = await readJsonBody(req);
         if (!body.url) return sendJson(res, 400, { error: 'Pass the url you are verifying.' });

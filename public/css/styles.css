@@ -467,6 +467,7 @@ summary:focus-visible,
 }
 
 .form-error {
+  white-space: pre-line;
   margin: 0.9rem 0 0;
   padding: 0.65rem 0.85rem;
   background: var(--critical-soft);

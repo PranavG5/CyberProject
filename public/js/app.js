@@ -249,19 +249,39 @@ function renderChallenge(challenge) {
 async function ensureVerified(url) {
   if (!state.requireVerification) return true;
 
-  let challenge;
+  let response;
   try {
-    const response = await fetch(`/api/verify/challenge?url=${encodeURIComponent(url)}`);
-    const data = await response.json();
-    if (!response.ok) {
-      showError(data.error || 'Could not prepare verification for that URL.');
-      return false;
-    }
-    challenge = data.challenge;
+    response = await fetch(`/api/verify/challenge?url=${encodeURIComponent(url)}`);
   } catch {
-    showError('Could not reach the verification service.');
+    showError('Could not reach the scanner. It may be offline or still starting up.');
     return false;
   }
+
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    // A non-JSON body means the request never reached the scanner at all — a
+    // platform 404 or error page rather than anything this code produced.
+    // Saying so beats a generic "could not reach", which sent a real
+    // deployment-routing bug looking for causes in the wrong place.
+    showError(
+      `The verification endpoint returned HTTP ${response.status} with a non-JSON response, ` +
+        'which means the request never reached the scanner. The deployment is likely misrouted.',
+    );
+    return false;
+  }
+
+  if (!response.ok) {
+    showError(
+      [data.error || `Verification failed (HTTP ${response.status}).`, data.operatorHint]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
+    return false;
+  }
+
+  const challenge = data.challenge;
 
   if (state.grantedDomains.includes(challenge.domain)) return true;
 
