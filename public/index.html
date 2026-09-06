@@ -121,6 +121,21 @@
             with the requesting address and the target.
           </p>
 
+          <div class="active-toggle" data-active-toggle hidden>
+            <label class="active-toggle-row">
+              <input id="active-mode" type="checkbox" />
+              <span>
+                <strong>Active (intrusive) testing</strong>
+                <span class="active-desc">
+                  Sends live injection, traversal, redirect and header payloads to probe for real
+                  vulnerabilities — not just passive checks. Non-destructive, but it is attack-shaped traffic
+                  the target will log. Only enable it against systems you are authorized to test.
+                </span>
+              </span>
+            </label>
+            <p id="active-gate-note" class="active-gate-note" hidden></p>
+          </div>
+
           <details class="advanced">
             <summary>Choose which checks to run</summary>
             <div id="check-toggles" class="check-toggles" role="group" aria-label="Checks to run"></div>

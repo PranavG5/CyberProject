@@ -14,6 +14,8 @@ import { performance } from 'node:perf_hooks';
 
 import config from './config.js';
 import { parseTarget } from './lib/target.js';
+import { registrableDomain } from './lib/domain.js';
+import { discoverInjectionPoints } from './lib/inject.js';
 import { resolveAndVerify } from './lib/ssrf-guard.js';
 import { fetchUrl } from './lib/http-client.js';
 import { RequestQueue, RequestBudget } from './lib/rate-limiter.js';
@@ -30,7 +32,14 @@ import { selectChecks } from './checks/index.js';
  * @param {AbortSignal} [options.signal]
  * @yields {{type: string, ...}} progress events
  */
-export async function* runScan({ url, authorized, checks: checkIds, signal } = {}) {
+export async function* runScan({
+  url,
+  authorized,
+  checks: checkIds,
+  active = false,
+  grantedDomains = [],
+  signal,
+} = {}) {
   const target = parseTarget(url, { allowPrivate: config.allowPrivateTargets });
 
   /**
@@ -54,11 +63,53 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
       { code: 'NOT_AUTHORIZED', status: 403 },
     );
   }
+  /**
+   * The active-testing gate.
+   *
+   * Whether active mode may run at all is a per-instance policy (config.active),
+   * but on a hosted instance that is not opened up for everyone, the caller must
+   * additionally have proven control of this specific target. This is the one
+   * place the honor system is deliberately not extended: sending attack-shaped
+   * traffic to a stranger's site, from the operator's address, on nothing but a
+   * checkbox, is a materially different act from reading its headers.
+   */
+  let activeEnabled = false;
+  if (active) {
+    if (!config.active.allowed) {
+      throw Object.assign(
+        new Error(
+          'Active (intrusive) testing is disabled on this instance. It can be enabled for domains you ' +
+            'verify, or run it locally where it needs no permission.',
+        ),
+        { code: 'ACTIVE_DISABLED', status: 403 },
+      );
+    }
+    const targetIsOwn = target.isLocal && config.allowPrivateTargets;
+    const proven = config.active.unverifiedHosted || !config.hosted || targetIsOwn ||
+      grantedDomains.includes(registrableDomain(target.hostname));
+    if (!proven) {
+      throw Object.assign(
+        new Error(
+          `Active testing of ${target.hostname} requires proving you control it first. Passive checks ran; ` +
+            'verify the domain to enable intrusive testing.',
+        ),
+        { code: 'ACTIVE_VERIFICATION_REQUIRED', status: 403 },
+      );
+    }
+    activeEnabled = true;
+  }
+
   const startedAt = Date.now();
   const startedPerf = performance.now();
 
-  const selected = selectChecks(checkIds);
-  const budget = new RequestBudget(config.scan.maxRequests);
+  const selected = selectChecks(checkIds, activeEnabled);
+
+  // Active scans issue many more requests and are given a correspondingly larger
+  // budget and wall-clock allowance.
+  const maxRequests = activeEnabled ? config.active.maxRequests : config.scan.maxRequests;
+  const maxDurationMs = activeEnabled ? config.active.maxDurationMs : config.scan.maxDurationMs;
+
+  const budget = new RequestBudget(maxRequests);
   const queue = new RequestQueue({
     concurrency: config.scan.concurrency,
     delayMs: config.scan.requestDelayMs,
@@ -69,10 +120,13 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
     queue,
     budget,
     signal,
+    active: activeEnabled,
+    maxInjectionPoints: config.active.maxInjectionPoints,
     timeoutMs: config.scan.timeoutMs,
     maxBodyBytes: config.scan.maxBodyBytes,
     allowPrivateTargets: config.allowPrivateTargets,
     baseline: null,
+    injectionPoints: [],
   };
 
   yield {
@@ -82,10 +136,11 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
     hostname: target.hostname,
     checks: selected.map((check) => ({ id: check.id, title: check.title })),
     startedAt: new Date(startedAt).toISOString(),
+    active: activeEnabled,
     limits: {
-      maxRequests: config.scan.maxRequests,
+      maxRequests,
       timeoutMs: config.scan.timeoutMs,
-      maxDurationMs: config.scan.maxDurationMs,
+      maxDurationMs,
       requestDelayMs: config.scan.requestDelayMs,
     },
   };
@@ -122,6 +177,28 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
     elapsedMs: ctx.baseline.elapsedMs,
   };
 
+  // Discover injection points once, from the baseline, so every active check
+  // shares one parsed view of where the application accepts input.
+  if (activeEnabled) {
+    try {
+      // Query params come from the requested URL (a redirect endpoint drops its
+      // own params from the final URL); forms resolve against the final URL.
+      const requestedUrl = new URL(target.url.toString());
+      const finalUrl = new URL(ctx.baseline.finalUrl || target.url.toString());
+      ctx.injectionPoints = discoverInjectionPoints(requestedUrl, ctx.baseline.body || '', finalUrl);
+    } catch {
+      ctx.injectionPoints = [];
+    }
+    yield {
+      type: 'scan:discovery',
+      injectionPoints: ctx.injectionPoints.length,
+      message:
+        ctx.injectionPoints.length > 0
+          ? `Found ${ctx.injectionPoints.length} input point(s) to probe.`
+          : 'No query parameters or form fields found to probe; active checks will be limited.',
+    };
+  }
+
   const findings = [];
   const checkResults = [];
 
@@ -156,11 +233,11 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
     }
 
     const elapsed = performance.now() - startedPerf;
-    if (elapsed > config.scan.maxDurationMs) {
+    if (elapsed > maxDurationMs) {
       yield {
         type: 'scan:limit',
         limit: 'duration',
-        message: `Time budget of ${Math.round(config.scan.maxDurationMs / 1000)}s reached; remaining checks skipped.`,
+        message: `Time budget of ${Math.round(maxDurationMs / 1000)}s reached; remaining checks skipped.`,
         skipped: selected.slice(index).map((c) => c.id),
       };
       break;
@@ -264,16 +341,22 @@ export async function* runScan({ url, authorized, checks: checkIds, signal } = {
     meta: {
       scanner: 'Sentinel Scanner',
       version: '1.0.0',
+      mode: activeEnabled ? 'active' : 'passive',
+      injectionPoints: ctx.injectionPoints.length,
       startedAt: new Date(startedAt).toISOString(),
       finishedAt: new Date(finishedAt).toISOString(),
       durationMs: finishedAt - startedAt,
       requestsIssued: budget.used,
       requestBudget: budget.max,
       userAgent: config.userAgent,
-      disclaimer:
-        'Passive assessment only. No exploitation, brute forcing, or intrusive testing was performed. ' +
-        'Findings are externally observable indicators and may include false positives; verify manually ' +
-        'before acting. Absence of findings does not mean the target is secure.',
+      disclaimer: activeEnabled
+        ? 'Active assessment. Crafted but non-destructive input (injection markers, traversal sequences, ' +
+          'redirect and header probes) was sent to test how the application handles it; no destructive ' +
+          'payloads, credential guessing, or denial-of-service load was used. Findings may include false ' +
+          'positives; verify manually before acting. Absence of findings does not mean the target is secure.'
+        : 'Passive assessment only. No exploitation, brute forcing, or intrusive testing was performed. ' +
+          'Findings are externally observable indicators and may include false positives; verify manually ' +
+          'before acting. Absence of findings does not mean the target is secure.',
     },
   };
 

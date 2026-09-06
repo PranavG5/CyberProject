@@ -1,6 +1,10 @@
 /**
  * Check registry.
  *
+ * Two tiers. Passive checks read what the target already returns and are always
+ * eligible. Active checks send crafted input and only run when a scan explicitly
+ * opts into active mode, because that traffic is intrusive by design.
+ *
  * Order matters only for the progress display; checks are independent and each
  * receives the same shared scan context.
  */
@@ -15,7 +19,14 @@ import exposedFiles from './exposed-files.js';
 import directoryListing from './directory-listing.js';
 import dnsEmail from './dns-email.js';
 
-export const CHECKS = [
+import activeInjection from './active/injection.js';
+import activeTraversal from './active/traversal.js';
+import activeRedirect from './active/redirect.js';
+import activeMethods from './active/methods.js';
+import activeHeaders from './active/headers.js';
+
+/** Passive checks: read-only, always available. */
+export const PASSIVE_CHECKS = [
   securityHeaders,
   tlsCheck,
   cookies,
@@ -27,10 +38,28 @@ export const CHECKS = [
   dnsEmail,
 ];
 
-export const CHECK_IDS = CHECKS.map((check) => check.id);
+/** Active checks: intrusive, run only in active mode. */
+export const ACTIVE_CHECKS = [
+  activeInjection,
+  activeTraversal,
+  activeRedirect,
+  activeMethods,
+  activeHeaders,
+];
 
-export function selectChecks(ids) {
-  if (!ids || ids.length === 0) return CHECKS;
+export const CHECKS = PASSIVE_CHECKS;
+export const CHECK_IDS = PASSIVE_CHECKS.map((check) => check.id);
+export const ACTIVE_CHECK_IDS = ACTIVE_CHECKS.map((check) => check.id);
+
+/**
+ * Choose which checks to run.
+ *
+ * @param {string[]} [ids]   restrict to these check ids (default: all eligible)
+ * @param {boolean} [active] include the active tier
+ */
+export function selectChecks(ids, active = false) {
+  const pool = active ? [...PASSIVE_CHECKS, ...ACTIVE_CHECKS] : PASSIVE_CHECKS;
+  if (!ids || ids.length === 0) return pool;
   const wanted = new Set(ids);
-  return CHECKS.filter((check) => wanted.has(check.id));
+  return pool.filter((check) => wanted.has(check.id));
 }

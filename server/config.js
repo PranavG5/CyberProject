@@ -152,6 +152,64 @@ export const config = {
   },
 
   /**
+   * Active (intrusive) testing.
+   *
+   * Passive checks read what the target already returns. Active checks send
+   * crafted input — injection markers, traversal sequences, redirect payloads —
+   * to see how the application handles it. That is genuinely more thorough and
+   * genuinely more intrusive: it is traffic the target's own logs will record
+   * as attack-shaped, so it is opt-in per scan, never the default.
+   *
+   * The payloads are detection-grade, not weaponized: unique benign markers and
+   * read-only probes, never destructive input, credential guessing, or load
+   * intended to degrade the target.
+   */
+  active: {
+    /**
+     * Whether active checks may run at all on this instance.
+     *
+     * Free on a laptop or via the CLI — that is the primary place real
+     * penetration testing happens. On a public instance it is a different
+     * matter: firing injection payloads at an arbitrary site, from the
+     * operator's own address, on nothing but a checkbox, is the operator
+     * attacking that site. So a hosted instance permits active testing only
+     * where the caller has proven they control the target (verification), or
+     * where the operator has explicitly accepted the risk for everyone.
+     */
+    allowed: isManagedRuntime
+      ? bool(process.env.ALLOW_ACTIVE_UNVERIFIED, false) ||
+        bool(process.env.REQUIRE_VERIFICATION, false)
+      : bool(process.env.ALLOW_ACTIVE, true),
+
+    /**
+     * True when a hosted instance will run active checks for anyone who ticks
+     * the box, with no proof of control. Off by default, and loudly so.
+     */
+    unverifiedHosted: isManagedRuntime && bool(process.env.ALLOW_ACTIVE_UNVERIFIED, false),
+
+    /** Active scans issue far more requests; give them a larger budget. */
+    maxRequests: int(process.env.SCAN_ACTIVE_MAX_REQUESTS, isManagedRuntime ? 120 : 400, {
+      min: 20,
+      max: 2000,
+    }),
+
+    maxDurationMs: int(
+      process.env.SCAN_ACTIVE_MAX_DURATION_MS,
+      isManagedRuntime ? 12_000 : 300_000,
+      { min: 5_000 },
+    ),
+
+    /** Cap how many injection points any single check will probe. */
+    maxInjectionPoints: int(process.env.SCAN_MAX_INJECTION_POINTS, 25, { min: 1, max: 200 }),
+
+    /** Cap how many extra paths the discovery/brute checks will request. */
+    maxProbePaths: int(process.env.SCAN_MAX_PROBE_PATHS, isManagedRuntime ? 40 : 150, {
+      min: 5,
+      max: 1000,
+    }),
+  },
+
+  /**
    * Identifies the scanner honestly in every request. Security scanners that
    * disguise themselves as browsers make life harder for the people running
    * the target, and honest identification is part of scanning in good faith.

@@ -87,3 +87,29 @@ test('scan budgets shrink to fit a function timeout when hosted', async () => {
   // Must leave room under the 60s function ceiling declared in vercel.json.
   assert.ok(hosted.scan.maxDurationMs < 60_000);
 });
+
+test('active testing is allowed on a laptop and off on a bare hosted instance', async () => {
+  const laptop = await loadConfig({});
+  assert.equal(laptop.active.allowed, true);
+
+  const hosted = await loadConfig({ VERCEL: '1' });
+  assert.equal(hosted.active.allowed, false, 'a public honor-system instance must not run active for anyone');
+  assert.equal(hosted.active.unverifiedHosted, false);
+});
+
+test('verification enables active on a hosted instance (per verified domain)', async () => {
+  const hosted = await loadConfig({ VERCEL: '1', REQUIRE_VERIFICATION: 'true' });
+  assert.equal(hosted.active.allowed, true);
+  assert.equal(hosted.active.unverifiedHosted, false);
+});
+
+test('the explicit override opens active to everyone on a hosted instance', async () => {
+  const hosted = await loadConfig({ VERCEL: '1', ALLOW_ACTIVE_UNVERIFIED: 'true' });
+  assert.equal(hosted.active.allowed, true);
+  assert.equal(hosted.active.unverifiedHosted, true);
+});
+
+test('active scans get a larger request budget than passive scans', async () => {
+  const config = await loadConfig({});
+  assert.ok(config.active.maxRequests > config.scan.maxRequests);
+});

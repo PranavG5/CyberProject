@@ -34,6 +34,11 @@ const state = {
    * error after the fact.
    */
   localMode: false,
+  /** Whether active (intrusive) testing is permitted and on which terms. */
+  activeAllowed: false,
+  /** Ids of the active check tier, so they can be added when active is on. */
+  activeCheckIds: [],
+  activeNeedsVerification: false,
   /** Whether this instance makes callers prove they control a domain. */
   requireVerification: false,
   /** Domains this browser has already proven, from the signed grant cookie. */
@@ -49,6 +54,9 @@ const el = {
   consent: document.querySelector('[data-consent]'),
   consentNote: document.getElementById('consent-note'),
   sharedNote: document.getElementById('shared-note'),
+  activeToggle: document.querySelector('[data-active-toggle]'),
+  activeMode: document.getElementById('active-mode'),
+  activeGateNote: document.getElementById('active-gate-note'),
   scanButton: document.getElementById('scan-button'),
   scanLabel: document.querySelector('[data-scan-label]'),
   formError: document.getElementById('form-error'),
@@ -170,7 +178,8 @@ el.url.addEventListener('input', syncConsent);
 async function loadChecks() {
   try {
     const response = await fetch('/api/checks');
-    const { checks } = await response.json();
+    const { checks, activeChecks } = await response.json();
+    state.activeCheckIds = (activeChecks || []).map((c) => c.id);
     clear(el.checkToggles);
     for (const check of checks) {
       const input = node('input', {
@@ -200,8 +209,17 @@ async function loadMode() {
     const health = await response.json();
     state.localMode = health.localMode === true && health.allowPrivateTargets === true;
     state.requireVerification = health.requireVerification === true;
+    state.activeAllowed = health.activeAllowed === true;
+    state.activeNeedsVerification = health.activeNeedsVerification === true;
     // Only claim scans are recorded where that is actually true.
     el.sharedNote.hidden = health.hosted !== true;
+    // Reveal the active toggle only where it can actually run.
+    el.activeToggle.hidden = !state.activeAllowed;
+    if (state.activeNeedsVerification) {
+      el.activeGateNote.textContent =
+        'On this shared instance, active testing runs only against domains you have verified.';
+      el.activeGateNote.hidden = false;
+    }
   } catch {
     state.localMode = false; // Fail closed: ask for authorization.
   }
@@ -613,7 +631,9 @@ function startScan(url, checks) {
     url,
     authorized: String(el.authorized.checked),
   });
-  if (checks.length) params.set('checks', checks.join(','));
+  const effectiveChecks = el.activeMode.checked ? [...checks, ...state.activeCheckIds] : checks;
+  if (effectiveChecks.length) params.set('checks', effectiveChecks.join(','));
+  if (el.activeMode.checked) params.set('active', 'true');
 
   const source = new EventSource(`/api/scan/stream?${params}`);
   state.source = source;
@@ -674,6 +694,14 @@ function startScan(url, checks) {
         break;
 
       case 'scan:error':
+        if (event.code === 'ACTIVE_VERIFICATION_REQUIRED') {
+          el.progressPanel.hidden = true;
+          source.close();
+          setScanning(false);
+          // Fall back to the verification flow, then the user can re-run.
+          ensureVerified(el.url.value.trim());
+          break;
+        }
         showError(event.message);
         el.progressPanel.hidden = true;
         source.close();
@@ -720,7 +748,9 @@ el.form.addEventListener('submit', (event) => {
   }
 
   el.verifyPanel.hidden = true;
-  ensureVerified(url).then((ok) => {
+  const needsProof = state.requireVerification || (el.activeMode.checked && state.activeNeedsVerification);
+  const gate = needsProof ? ensureVerified(url) : Promise.resolve(true);
+  gate.then((ok) => {
     if (ok) startScan(url, checks);
   });
 });

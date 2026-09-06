@@ -1,6 +1,6 @@
 # Sentinel
 
-A passive web application security scanner for authorized security assessments.
+A web application security scanner for authorized security assessments — passive by default, with opt-in active (intrusive) testing.
 
 Sentinel checks a website for the misconfigurations that show up from the
 outside — missing security headers, weak TLS, leaky cookies, exposed files,
@@ -91,7 +91,7 @@ npx github:PranavG5/CyberProject localhost:3000
 git clone https://github.com/PranavG5/CyberProject.git
 cd CyberProject
 npm start          # UI on http://127.0.0.1:3000
-npm test           # 91 tests, no network required
+npm test           # 107 tests, no network required
 ```
 
 ### 3. Continuous checking in GitHub Actions
@@ -282,6 +282,40 @@ Override in either direction with `ALLOW_PRIVATE_TARGETS`.
 | `directory-listing` | Browsable file indexes on common directories, with higher severity when the listing contains backups or exports |
 | `dns-email` | SPF, DMARC, and CAA records — the controls that stop your domain being spoofed in phishing email |
 
+### Active (intrusive) testing
+
+Everything above is passive: it reads what the target already returns. Active
+mode goes further and sends crafted input to see how the application handles it.
+It is opt-in per scan (`--active`, or the toggle in the UI) and never the
+default, because it is traffic the target will log as attack-shaped.
+
+| Active check | What it probes for |
+| --- | --- |
+| Injection | Reflected XSS (unescaped reflection), error-based SQL injection, server-side template injection |
+| Path traversal / LFI | Directory-traversal sequences that return system files |
+| Open redirect | Parameters that send the browser to an attacker-chosen site |
+| HTTP methods | TRACE (cross-site tracing) and advertised write methods (PUT/DELETE) |
+| Header injection | Host-header injection and CRLF response-header injection |
+
+The payloads are **detection-grade, not weaponized**: unique benign markers and
+read-only probes, compared against an untouched baseline so a site that echoes
+input or always errors is not mistaken for a vulnerability. Nothing here writes
+data, guesses credentials, or sends load meant to degrade the target. Write
+methods are reported from the server's own `Allow` header, never by sending a
+PUT or DELETE.
+
+```bash
+sentinel localhost:3000 --active            # your own dev server, no permission needed
+sentinel example.com --i-am-authorized --active
+```
+
+**On a public instance active testing is gated separately from passive.** Reading
+a stranger's headers on the honor system is one thing; firing injection payloads
+at their site, from your address, on nothing but a checkbox, is another. So a
+hosted instance runs active checks only against domains the caller has
+**verified** they control — unless the operator sets `ALLOW_ACTIVE_UNVERIFIED=true`
+to accept that risk for everyone. Locally and via the CLI it is unrestricted.
+
 ### Severity and scoring
 
 Findings are rated Critical, High, Medium, Low, or Informational. The score
@@ -370,6 +404,9 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | `REQUIRE_VERIFICATION` | `false` | Require proof of domain control before scanning. Needs `SENTINEL_SECRET` |
 | `ALLOW_PRIVATE_TARGETS` | local mode | Permit private and loopback targets. Defaults on when bound to loopback, off otherwise. Ignored when hosted |
 | `ALLOW_PRIVATE_TARGETS_UNSAFE` | `false` | The only way to reach private addresses from a hosted instance. Isolated labs only |
+| `ALLOW_ACTIVE` | `true` (local) | Permit active testing on a self-hosted instance |
+| `ALLOW_ACTIVE_UNVERIFIED` | `false` | Let a hosted instance run active checks for anyone, with no proof of control. Accept the risk knowingly |
+| `SCAN_ACTIVE_MAX_REQUESTS` | 400 / 120 | Request budget for an active scan (local / hosted) |
 | `SCAN_CONCURRENCY` | `4` | Max simultaneous requests to a target |
 | `SCAN_REQUEST_DELAY_MS` | `150` | Minimum gap between requests |
 | `SCAN_TIMEOUT_MS` | `10000` | Per-request timeout |
@@ -406,7 +443,9 @@ server/
     domain.js         Registrable-domain resolution
     parse.js          Header and HTML parsing helpers
     report.js         Markdown and text renderers
-  checks/             One module per check, each exporting { id, title, run }
+  checks/             Passive check modules, each exporting { id, title, run }
+    active/           Active (intrusive) check modules
+  lib/inject.js       Injection-point discovery and the payload harness
 public/               Zero-build frontend (vanilla ES modules)
 bin/sentinel.js       CLI and UI launcher
 api/[...path].js      Vercel serverless entry point

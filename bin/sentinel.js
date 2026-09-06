@@ -32,6 +32,9 @@ const USAGE = `
   OPTIONS
     --i-am-authorized     Confirm you own the target or hold explicit written
                           permission to test it. Required for public targets.
+    --active              Intrusive testing: send injection, traversal, redirect
+                          and header payloads, not just passive checks. Only
+                          against systems you are authorized to test.
     --format <fmt>        text (default) | json | markdown
     --out <file>          Write the report to a file instead of stdout
     --checks <a,b,c>      Run only these checks (default: all)
@@ -68,6 +71,9 @@ function parseArgs(argv) {
         break;
       case '--i-am-authorized':
         args.authorized = true;
+        break;
+      case '--active':
+        args.active = true;
         break;
       case '--quiet':
       case '-q':
@@ -229,10 +235,17 @@ async function main() {
       url: args._[0],
       authorized: Boolean(args.authorized),
       checks: args.checks,
+      active: Boolean(args.active),
     })) {
       switch (event.type) {
         case 'scan:start':
-          log(`\n  Scanning ${event.target} (${event.checks.length} checks)\n\n`);
+          log(
+            `\n  Scanning ${event.target} (${event.checks.length} checks` +
+              `${event.active ? ', ' + paint('33', 'ACTIVE / intrusive') : ''})\n\n`,
+          );
+          break;
+        case 'scan:discovery':
+          log(`  ${paint('90', event.message)}\n`);
           break;
         case 'check:done':
           log(

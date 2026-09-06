@@ -97,7 +97,7 @@ async function decompress(buffer, encoding) {
  * Issue a single HTTP request with no redirect following.
  * @returns {Promise<object>} normalized response
  */
-function requestOnce(url, { method, headers, timeoutMs, maxBodyBytes, allowPrivate, wantBody }) {
+function requestOnce(url, { method, headers, body, timeoutMs, maxBodyBytes, allowPrivate, wantBody }) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const isHttps = target.protocol === 'https:';
@@ -208,6 +208,8 @@ function requestOnce(url, { method, headers, timeoutMs, maxBodyBytes, allowPriva
     });
 
     req.on('error', reject);
+    // Active checks send form bodies; passive requests send none.
+    if (body && method !== 'GET' && method !== 'HEAD') req.write(body);
     req.end();
   });
 }
@@ -240,6 +242,7 @@ export async function fetchUrl(startUrl, ctx, overrides = {}) {
   const {
     method = 'GET',
     headers = {},
+    body = null,
     followRedirects = true,
     wantBody = true,
   } = overrides;
@@ -253,6 +256,7 @@ export async function fetchUrl(startUrl, ctx, overrides = {}) {
       'accept-language': 'en-US,en;q=0.9',
       ...headers,
     },
+    body,
     timeoutMs: ctx.timeoutMs ?? config.scan.timeoutMs,
     maxBodyBytes: ctx.maxBodyBytes ?? config.scan.maxBodyBytes,
     allowPrivate: ctx.allowPrivateTargets ?? config.allowPrivateTargets,

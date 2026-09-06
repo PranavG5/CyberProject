@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import config from './config.js';
 import { runScan, scan } from './scanner.js';
 import { toMarkdown } from './lib/report.js';
-import { CHECKS } from './checks/index.js';
+import { CHECKS, ACTIVE_CHECKS } from './checks/index.js';
 import { detectTargets } from './lib/detect.js';
 import { parseTarget } from './lib/target.js';
 import {
@@ -166,7 +166,7 @@ async function serveStatic(req, res, urlPath) {
 }
 
 /** Stream a scan to the client as server-sent events. */
-async function handleScanStream(req, res, query) {
+async function handleScanStream(req, res, query, grantedDomains) {
   const controller = new AbortController();
   req.on('close', () => controller.abort());
 
@@ -192,6 +192,8 @@ async function handleScanStream(req, res, query) {
       url: query.get('url'),
       authorized: query.get('authorized') === 'true',
       checks: query.get('checks')?.split(',').filter(Boolean),
+      active: query.get('active') === 'true',
+      grantedDomains,
       signal: controller.signal,
     })) {
       send(event);
@@ -223,7 +225,7 @@ async function handleScanStream(req, res, query) {
  *
  * Only on hosted instances: on a laptop it would be noise about yourself.
  */
-function logScanRequest(req, target) {
+function logScanRequest(req, target, active = false) {
   if (!config.hosted) return;
 
   const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
@@ -233,6 +235,7 @@ function logScanRequest(req, target) {
     `${JSON.stringify({
       event: 'scan_requested',
       at: new Date().toISOString(),
+      mode: active ? 'active' : 'passive',
       target,
       client,
       agent: String(req.headers['user-agent'] || '').slice(0, 120),
@@ -315,6 +318,8 @@ export async function handleRequest(req, res) {
           requireVerification: config.requireVerification,
           verificationAvailable: verificationAvailable(),
           hosted: config.hosted,
+          activeAllowed: config.active.allowed,
+          activeNeedsVerification: config.hosted && !config.active.unverifiedHosted,
         });
       }
 
@@ -326,7 +331,13 @@ export async function handleRequest(req, res) {
 
       if (pathname === '/api/checks' && req.method === 'GET') {
         return sendJson(res, 200, {
-          checks: CHECKS.map(({ id, title, description }) => ({ id, title, description })),
+          checks: CHECKS.map(({ id, title, description }) => ({ id, title, description, tier: 'passive' })),
+          activeChecks: ACTIVE_CHECKS.map(({ id, title, description }) => ({
+            id,
+            title,
+            description,
+            tier: 'active',
+          })),
         });
       }
 
@@ -412,8 +423,9 @@ export async function handleRequest(req, res) {
         }
         const streamGate = verificationGate(req, url.searchParams.get('url'));
         if (streamGate) return sendJson(res, streamGate.status, streamGate.body);
-        logScanRequest(req, url.searchParams.get('url'));
-        return handleScanStream(req, res, url.searchParams);
+        logScanRequest(req, url.searchParams.get('url'), url.searchParams.get('active') === 'true');
+        const streamGrant = readGrant(parseCookies(req.headers.cookie)[COOKIE_NAME]);
+        return handleScanStream(req, res, url.searchParams, streamGrant);
       }
 
       if (pathname === '/api/scan' && req.method === 'POST') {
@@ -426,10 +438,12 @@ export async function handleRequest(req, res) {
         const body = await readJsonBody(req);
         const scanGate = verificationGate(req, body.url);
         if (scanGate) return sendJson(res, scanGate.status, scanGate.body);
-        logScanRequest(req, body.url);
+        logScanRequest(req, body.url, body.active === true);
         const report = await scan({
           url: body.url,
           authorized: body.authorized === true,
+          active: body.active === true,
+          grantedDomains: readGrant(parseCookies(req.headers.cookie)[COOKIE_NAME]),
           checks: body.checks,
         });
         if (body.format === 'markdown') {
