@@ -91,7 +91,7 @@ npx github:PranavG5/CyberProject localhost:3000
 git clone https://github.com/PranavG5/CyberProject.git
 cd CyberProject
 npm start          # UI on http://127.0.0.1:3000
-npm test           # 86 tests, no network required
+npm test           # 91 tests, no network required
 ```
 
 ### 3. Continuous checking in GitHub Actions
@@ -180,71 +180,69 @@ deployment would fall through to the `127.0.0.1` default, decide it was a
 developer's laptop, and hand every visitor the ability to scan private address
 space and the platform's own instance metadata endpoint.
 
-### Set SENTINEL_SECRET
+### Nothing to configure
 
-A hosted instance requires one environment variable:
+A hosted instance needs no environment variables. Private targets are refused
+automatically and scan budgets shrink to fit the platform's function timeout.
 
-```bash
-openssl rand -hex 32     # paste the result as SENTINEL_SECRET
-```
-
-It signs the domain-ownership challenges described below. Without it the
-instance refuses every scan and says so, rather than issuing challenges no one
-could ever satisfy. It must stay stable — rotating it invalidates DNS records
-people have already published.
+Set `SENTINEL_SECRET` only if you turn on `REQUIRE_VERIFICATION` (see below).
 
 ---
 
-## Domain verification
+## Trust model on a shared instance
 
-A public scanner is a request-forgery proxy with your name on it. Anyone can
-point it at a third party, and it is your IP in that party's logs and your
-account receiving the abuse report. The SSRF guard stops it reaching *internal*
-networks; it deliberately does nothing about scanning arbitrary *public* sites,
-because that is the tool's whole purpose.
+A hosted instance takes the authorization checkbox at its word. There is no
+ownership check, by choice: the confirmation is the control.
 
-So a hosted instance scans a domain only after someone proves they control it.
+That makes the wording matter. Someone ticking the box is asserting they own
+the target or hold written permission to test it, and the UI says exactly that
+rather than burying it in a link.
 
-The user picks either method:
+What still applies on a hosted instance, regardless:
 
-| Method | What to publish |
+- **Private and internal targets are refused.** Loopback, RFC1918, link-local
+  and cloud metadata are unreachable no matter what anyone confirms. This is
+  the protection that stops the scanner being a pivot into the network it runs
+  on, and it is not subject to the honor system.
+- **Every scan request is logged** — timestamp, target, requesting address, and
+  user agent, as one JSON line to stdout. On Vercel that lands in the runtime
+  logs. It costs nothing and it is the difference between being able to answer
+  an abuse report and not.
+- **Authorization is still required.** A request without it is refused with a
+  403; the checkbox is not decorative.
+
+### If that stops being enough
+
+Domain verification is built, tested, and one environment variable away. Set
+`REQUIRE_VERIFICATION=true` together with a `SENTINEL_SECRET`
+(`openssl rand -hex 32`) and the instance starts requiring proof of control
+before it will scan a domain:
+
+| Method | What the user publishes |
 | --- | --- |
 | DNS | `TXT` at `_sentinel.example.com` with value `sentinel-verify=<token>` |
 | File | `/.well-known/sentinel-verify.txt` containing `<token>` |
 
 DNS is checked first — it cannot be satisfied by someone who merely has write
 access to a path on shared hosting. Both are accepted at the registrable
-domain, so proving `example.com` once covers `www.` and every other subdomain.
+domain, so proving `example.com` once covers every subdomain.
 
-### It needs no database
+It needs no database, which is what makes it practical on serverless. Challenge
+tokens are `HMAC(secret, domain)`, so they are stable across cold starts and
+unguessable without the secret — a record published on Monday still matches on
+Friday with nothing written down. Completed verifications live in a signed
+cookie in the user's own browser, expiring after 30 days; tampering with either
+the payload or the signature invalidates it.
 
-That matters more than it sounds, because a serverless deployment has neither
-persistent storage nor shared memory between invocations.
+Worth turning on if an instance ever starts attracting traffic aimed at other
+people's sites.
 
-- **Challenge tokens are derived, not stored.** The token is
-  `HMAC(secret, domain)`, so it is stable across cold starts and unguessable
-  without the secret. A record published on Monday still matches on Friday,
-  from a different machine, with nothing written down anywhere.
-- **Grants are signed, not stored.** A completed verification lives in the
-  user's own cookie, authenticated by the same secret and expiring after 30
-  days. Tampering with either the payload or the signature invalidates it.
+### What is still not solved
 
-No KV store, no cleanup job, no state to lose.
-
-### What it does not solve
-
-- **Rate limiting.** The built-in limiter is per-process memory, which on
-  serverless means roughly no limit at all — every cold start is a fresh
-  counter. Verification bounds abuse to domains someone actually controls,
-  which is the larger problem, but a shared store is still the right answer for
-  request volume.
-- **Logging.** Nothing records who scanned what. Add it if you need to answer
-  an abuse report.
-
-Verification never applies locally: `REQUIRE_VERIFICATION` defaults off when
-you are bound to loopback, so `npx sentinel-scanner localhost:3000` stays a
-single command with nothing to prove. Keeping an instance private (Vercel
-Authentication) sidesteps all of this too.
+**Rate limiting.** The built-in limiter is per-process memory, which on
+serverless means roughly no limit at all — every cold start is a fresh counter.
+The scan log will show you if this becomes a problem; a shared store is the
+answer when it does.
 
 ---
 
@@ -368,8 +366,8 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | --- | --- | --- |
 | `PORT` | `3000` | Web UI / API port |
 | `HOST` | `127.0.0.1` | Bind address |
-| `SENTINEL_SECRET` | – | Signs verification challenges and grants. Required on a public instance |
-| `REQUIRE_VERIFICATION` | hosted | Require proof of domain control before scanning |
+| `SENTINEL_SECRET` | – | Signs verification challenges and grants. Only needed with `REQUIRE_VERIFICATION` |
+| `REQUIRE_VERIFICATION` | `false` | Require proof of domain control before scanning. Needs `SENTINEL_SECRET` |
 | `ALLOW_PRIVATE_TARGETS` | local mode | Permit private and loopback targets. Defaults on when bound to loopback, off otherwise. Ignored when hosted |
 | `ALLOW_PRIVATE_TARGETS_UNSAFE` | `false` | The only way to reach private addresses from a hosted instance. Isolated labs only |
 | `SCAN_CONCURRENCY` | `4` | Max simultaneous requests to a target |

@@ -435,6 +435,12 @@ summary:focus-visible,
   background: var(--critical-soft);
 }
 
+.shared-note {
+  margin-top: 0.5rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--border-strong);
+}
+
 .advanced {
   margin-top: 1rem;
   border-top: 1px solid var(--border);

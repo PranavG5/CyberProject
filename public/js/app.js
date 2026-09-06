@@ -48,6 +48,7 @@ const el = {
   authorized: document.getElementById('authorized'),
   consent: document.querySelector('[data-consent]'),
   consentNote: document.getElementById('consent-note'),
+  sharedNote: document.getElementById('shared-note'),
   scanButton: document.getElementById('scan-button'),
   scanLabel: document.querySelector('[data-scan-label]'),
   formError: document.getElementById('form-error'),
@@ -199,6 +200,8 @@ async function loadMode() {
     const health = await response.json();
     state.localMode = health.localMode === true && health.allowPrivateTargets === true;
     state.requireVerification = health.requireVerification === true;
+    // Only claim scans are recorded where that is actually true.
+    el.sharedNote.hidden = health.hosted !== true;
   } catch {
     state.localMode = false; // Fail closed: ask for authorization.
   }

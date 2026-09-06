@@ -209,6 +209,37 @@ async function handleScanStream(req, res, query) {
 }
 
 
+
+/**
+ * Record that a scan was requested.
+ *
+ * With verification off, the authorization checkbox is taken at face value, so
+ * this line is the only record of what a shared instance was asked to do. It
+ * costs nothing — the hosting platform already captures stdout — and it is the
+ * difference between being able to answer an abuse report and not.
+ *
+ * Records the request, not the outcome — a target the scanner then refuses is
+ * still worth having in the log, arguably more so.
+ *
+ * Only on hosted instances: on a laptop it would be noise about yourself.
+ */
+function logScanRequest(req, target) {
+  if (!config.hosted) return;
+
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  const client = forwarded || req.socket?.remoteAddress || 'unknown';
+
+  process.stdout.write(
+    `${JSON.stringify({
+      event: 'scan_requested',
+      at: new Date().toISOString(),
+      target,
+      client,
+      agent: String(req.headers['user-agent'] || '').slice(0, 120),
+    })}\n`,
+  );
+}
+
 /**
  * Decide whether this request may scan this target.
  *
@@ -283,6 +314,7 @@ export async function handleRequest(req, res) {
           allowPrivateTargets: config.allowPrivateTargets,
           requireVerification: config.requireVerification,
           verificationAvailable: verificationAvailable(),
+          hosted: config.hosted,
         });
       }
 
@@ -380,6 +412,7 @@ export async function handleRequest(req, res) {
         }
         const streamGate = verificationGate(req, url.searchParams.get('url'));
         if (streamGate) return sendJson(res, streamGate.status, streamGate.body);
+        logScanRequest(req, url.searchParams.get('url'));
         return handleScanStream(req, res, url.searchParams);
       }
 
@@ -393,6 +426,7 @@ export async function handleRequest(req, res) {
         const body = await readJsonBody(req);
         const scanGate = verificationGate(req, body.url);
         if (scanGate) return sendJson(res, scanGate.status, scanGate.body);
+        logScanRequest(req, body.url);
         const report = await scan({
           url: body.url,
           authorized: body.authorized === true,

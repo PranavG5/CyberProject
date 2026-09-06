@@ -87,10 +87,17 @@ export const config = {
   /**
    * Require proof of control over a domain before scanning it.
    *
-   * On by default wherever the public can reach the instance, and off on a
-   * laptop, where the only person being protected from is yourself.
+   * Off by default everywhere: the operator's chosen posture is that the
+   * authorization statement is taken at face value. That makes the checkbox
+   * the actual control rather than a formality, so the wording in the UI and
+   * the CLI is deliberately unambiguous about what the user is asserting.
+   *
+   * The machinery still exists and still works. Set REQUIRE_VERIFICATION=true
+   * (with SENTINEL_SECRET) to switch a public instance over to demanding a DNS
+   * record or a well-known file, which is worth doing if an instance ever
+   * starts attracting traffic aimed at other people's sites.
    */
-  requireVerification: bool(process.env.REQUIRE_VERIFICATION, isManagedRuntime),
+  requireVerification: bool(process.env.REQUIRE_VERIFICATION, false),
 
   /**
    * Whether the scanner may connect to loopback, private, link-local, and other
