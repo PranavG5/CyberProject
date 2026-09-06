@@ -38,6 +38,124 @@ export const CONFIDENCE = {
   },
 };
 
+/**
+ * How attackers commonly exploit each class of weakness, in plain language.
+ *
+ * A finding tells the reader what is wrong and how to fix it; this tells them
+ * *why an attacker cares* — the concrete way the weakness is turned into a real
+ * compromise. Keyed by check id so every finding gets a relevant explanation
+ * without each check having to repeat one, and any finding may override it with
+ * a more specific `exploitation` string when the generic line is too broad.
+ *
+ * These are educational descriptions of well-known attack patterns, written for
+ * a defender deciding how urgently to act. They name techniques, not payloads.
+ */
+export const EXPLOITATION_BY_CHECK = {
+  'security-headers':
+    'Missing hardening headers are rarely the whole attack — they are the multiplier. Attackers chain ' +
+    'them: without a Content-Security-Policy a single reflected value becomes working cross-site scripting; ' +
+    'without X-Frame-Options / frame-ancestors they overlay your page in an invisible iframe and trick users ' +
+    'into clicking (clickjacking); without HSTS they downgrade the first request to HTTP and sit in the middle ' +
+    'of the session on public Wi-Fi. Scanners flag these because they turn a survivable bug into a stolen session.',
+  tls:
+    'Weak transport security is exploited by getting between the user and the server — a coffee-shop network, ' +
+    'a compromised router, a hostile ISP. With TLS 1.0/1.1 or weak ciphers an attacker downgrades and decrypts ' +
+    'the traffic; with an expired or mismatched certificate they present their own and users click through the ' +
+    'warning; without HTTP-to-HTTPS redirection they simply keep the victim on plaintext and read cookies and ' +
+    'form posts as they pass by.',
+  cookies:
+    'Session cookies are the prize. A cookie without HttpOnly is readable by any injected script, so an attacker ' +
+    'who lands even a small XSS steals the session outright; without Secure it is sent over plaintext HTTP and ' +
+    'sniffed on a shared network; without SameSite it rides along on cross-site requests so an attacker\'s page ' +
+    'acts as the logged-in victim (CSRF). A stolen session cookie is replayed to log in as the user with no ' +
+    'password at all.',
+  'content-security':
+    'Mixed content and unverified third-party scripts hand attackers a foothold inside a trusted page. A script ' +
+    'loaded over HTTP, or from a CDN without Subresource Integrity, can be swapped in transit or at the source ' +
+    'for a malicious version that runs with your origin\'s privileges — reading the DOM, exfiltrating form data, ' +
+    'and skimming payment fields (the mechanism behind Magecart card-skimming). A password field posted over ' +
+    'HTTP is simply captured on the wire.',
+  cors:
+    'A permissive CORS policy lets an attacker\'s website read responses meant only for the logged-in user. When ' +
+    'the server reflects any Origin and allows credentials, a malicious page the victim visits makes authenticated ' +
+    'requests to your API in the victim\'s browser and reads the results — account data, tokens, everything the ' +
+    'user can see — then ships them to the attacker. Reflected origins and wildcards are exactly what these pages ' +
+    'look for.',
+  'information-disclosure':
+    'Leaked version banners, stack traces, and internal paths are the reconnaissance step of a real attack. ' +
+    'Attackers fingerprint the exact framework and version, then look up known CVEs and public exploits for it; ' +
+    'stack traces reveal file paths, queries, and library internals that shape a working payload; internal IPs ' +
+    'and hostnames map the network for the next hop. None of it is the breach by itself — it is how attackers ' +
+    'turn guesswork into a targeted exploit.',
+  'exposed-files':
+    'An exposed secret file is game over with no skill required — attackers run crawlers that request thousands ' +
+    'of these well-known paths across the whole internet, and a readable .env, .git, backup, or credentials file ' +
+    'is scooped up and monetised within hours. From a leaked .env they log straight into the database and forge ' +
+    'session tokens; from an exposed .git they rebuild the source and mine its history for more secrets. This is ' +
+    'one of the most common ways sites are breached at scale.',
+  'directory-listing':
+    'An open directory listing removes the guesswork attackers usually need. Instead of brute-forcing filenames ' +
+    'they read the index and download whatever is there — backups, database exports, source archives, credentials, ' +
+    'customer files — directly. Automated tools spider these listings recursively, so one browsable folder often ' +
+    'exposes far more than the single file an operator forgot to protect.',
+  'dns-email':
+    'Missing SPF, DKIM, and DMARC let anyone send mail that appears to come from your domain. Attackers use this ' +
+    'for convincing phishing and business-email-compromise — invoices, password resets, and "urgent" requests ' +
+    'from your own domain that pass basic checks and reach inboxes. Because the mail genuinely carries your domain ' +
+    'name, staff, customers, and spam filters are all far more likely to trust it.',
+  'active-injection':
+    'Injection flaws are exploited directly and at scale. A reflected XSS becomes a crafted link or a planted ' +
+    'comment that runs the attacker\'s JavaScript in a victim\'s authenticated session — stealing cookies, acting ' +
+    'as the user, or rewriting the page to harvest credentials. SQL injection is escalated with automated tools ' +
+    '(sqlmap and the like) to dump whole databases, bypass logins, and in many setups run commands on the host. ' +
+    'Template injection is walked up to full remote code execution. These are among the most weaponised bugs on ' +
+    'the web.',
+  'active-traversal':
+    'Path traversal and local file inclusion are exploited by walking straight out of the intended directory to ' +
+    'read whatever the server process can — /etc/passwd to enumerate users, application config and .env for ' +
+    'database and cloud credentials, source code to find more bugs, private keys for direct server access. Where ' +
+    'the included file is executed rather than just read (log poisoning, PHP wrappers, uploaded content), ' +
+    'attackers chain it into remote code execution and take over the host.',
+  'active-redirect':
+    'Open redirects are the trust-borrowing step in phishing and token theft. Attackers send a link that genuinely ' +
+    'starts on your trusted domain, so it survives a careful look and passes URL filters, then bounces the victim ' +
+    'to a look-alike login page that harvests credentials. The same flaw steals OAuth/SSO tokens by redirecting the ' +
+    'authorization response to an attacker-controlled URL, and slips past allowlists that only check the leading ' +
+    'hostname.',
+  'active-methods':
+    'Dangerous HTTP methods widen what an attacker can do beyond normal browsing. Unauthenticated PUT or DELETE ' +
+    'lets them upload a web shell or delete content directly over HTTP, bypassing the application; TRACE is abused ' +
+    'in Cross-Site Tracing to read cookies and auth headers meant to be off-limits to script. Attackers probe the ' +
+    'allowed method list early because a writable endpoint is often the shortest path to running their own code.',
+  'active-headers':
+    'Header-injection flaws let an attacker control parts of the response the application never meant to expose. ' +
+    'Host-header injection poisons the absolute links a site generates — most damagingly password-reset emails, ' +
+    'whose reset link then points at the attacker\'s server and leaks the token — and poisons shared caches so ' +
+    'other users are served the attacker\'s content. CRLF injection forges response headers to set cookies ' +
+    '(session fixation), poison caches, and in some clients split the response to inject a body.',
+  'active-content-discovery':
+    'Content discovery — forced browsing — is one of the first things an attacker does, using wordlist tools ' +
+    '(gobuster, dirbuster, ffuf, feroxbuster) that fire thousands of common paths a second. Anything that answers ' +
+    'reveals attack surface the site never linked: admin panels to brute-force or bypass, backup and archive files ' +
+    'to download wholesale, source and VCS metadata to mine for secrets, and staging or debug endpoints with the ' +
+    'guardrails off. Finding the unlinked page is usually the step that turns a locked front door into an open ' +
+    'side one.',
+  'active-auth-bruteforce':
+    'With no rate limiting, lockout, or CAPTCHA on a login endpoint, attackers automate the guessing. Credential ' +
+    'stuffing replays millions of username/password pairs leaked from other breaches — and because people reuse ' +
+    'passwords, a percentage always work; password spraying tries a few common passwords across many accounts to ' +
+    'stay under per-account limits. Both run with off-the-shelf tools at high speed, and an endpoint that answers ' +
+    'every attempt the same way with no throttling is exactly what makes them cheap and effective.',
+};
+
+/**
+ * The attacker's-eye explanation for a check, or null when none applies (the
+ * scan's own summary/informational notes are not weaknesses to exploit).
+ */
+export function exploitationFor(check) {
+  return EXPLOITATION_BY_CHECK[check] || null;
+}
+
 let sequence = 0;
 
 /**
@@ -52,6 +170,8 @@ let sequence = 0;
  * @param {Array<{title: string, url: string}>} [spec.references]
  * @param {string} [spec.evidence]   raw observation backing the finding
  * @param {keyof CONFIDENCE} [spec.confidence]
+ * @param {string} [spec.exploitation] how attackers weaponise this; falls back
+ *   to the per-check description when omitted
  */
 export function createFinding(spec) {
   const severity = SEVERITY[spec.severity];
@@ -71,6 +191,9 @@ export function createFinding(spec) {
     confidence: confidence.id,
     confidenceLabel: confidence.label,
     impact: spec.impact,
+    // "How attackers exploit this": explicit override, else the per-check
+    // default, else null (the report omits the section when there is none).
+    exploitation: spec.exploitation || EXPLOITATION_BY_CHECK[spec.check] || null,
     remediation: spec.remediation,
     evidence: spec.evidence ? truncateEvidence(spec.evidence) : null,
     target: spec.target || null,
@@ -177,6 +300,22 @@ export const REF = {
   owaspErrorHandling: {
     title: 'OWASP Error Handling Cheat Sheet',
     url: 'https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html',
+  },
+  owaspAuth: {
+    title: 'OWASP Authentication Cheat Sheet',
+    url: 'https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html',
+  },
+  owaspCredentialStuffing: {
+    title: 'OWASP Credential Stuffing Prevention Cheat Sheet',
+    url: 'https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html',
+  },
+  owaspForcedBrowsing: {
+    title: 'OWASP WSTG: Enumerate Applications and Forced Browsing',
+    url: 'https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/02-Configuration_and_Deployment_Management_Testing/04-Review_Old_Backup_and_Unreferenced_Files_for_Sensitive_Information',
+  },
+  owaspAccessControl: {
+    title: 'OWASP Top 10 A01: Broken Access Control',
+    url: 'https://owasp.org/Top10/A01_2021-Broken_Access_Control/',
   },
   mozillaWebSecurity: {
     title: 'Mozilla Web Security Guidelines',

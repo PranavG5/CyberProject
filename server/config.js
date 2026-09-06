@@ -207,6 +207,20 @@ export const config = {
       min: 5,
       max: 1000,
     }),
+
+    /**
+     * How many deliberately-invalid login attempts the brute-force-protection
+     * check sends before concluding the endpoint is unthrottled.
+     *
+     * Kept small on purpose: the check tests whether a defence *exists*, not
+     * whether a password can be cracked, so a handful of attempts is enough to
+     * see rate limiting, lockout, or a CAPTCHA appear. The usernames are random
+     * and non-existent, so no real account can be locked out by running it.
+     */
+    authBruteAttempts: int(process.env.SCAN_AUTH_BRUTE_ATTEMPTS, isManagedRuntime ? 5 : 8, {
+      min: 3,
+      max: 25,
+    }),
   },
 
   /**

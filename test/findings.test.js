@@ -3,7 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createFinding, scoreFindings, sortFindings, countBySeverity, REF } from '../server/lib/findings.js';
+import {
+  createFinding,
+  scoreFindings,
+  sortFindings,
+  countBySeverity,
+  exploitationFor,
+  REF,
+} from '../server/lib/findings.js';
 import { toMarkdown } from '../server/lib/report.js';
 
 const finding = (severity, title = 'Example finding') =>
@@ -71,6 +78,72 @@ test('evidence is truncated so a huge body cannot bloat the report', () => {
   });
   assert.ok(created.evidence.length < 1000);
   assert.ok(created.evidence.endsWith('(truncated)'));
+});
+
+test('a finding inherits the per-check attacker-exploitation narrative', () => {
+  const created = createFinding({
+    check: 'active-injection',
+    title: 'SQL injection',
+    severity: 'high',
+    impact: 'i',
+    remediation: 'r',
+  });
+  assert.equal(typeof created.exploitation, 'string');
+  assert.ok(/sqlmap|inject/i.test(created.exploitation));
+  assert.equal(created.exploitation, exploitationFor('active-injection'));
+});
+
+test('an explicit exploitation string overrides the per-check default', () => {
+  const created = createFinding({
+    check: 'active-injection',
+    title: 'x',
+    severity: 'high',
+    impact: 'i',
+    remediation: 'r',
+    exploitation: 'A very specific attacker story.',
+  });
+  assert.equal(created.exploitation, 'A very specific attacker story.');
+});
+
+test('a check with no known exploitation narrative yields null, not a crash', () => {
+  const created = createFinding({
+    check: 'summary',
+    title: 'No issues detected',
+    severity: 'info',
+    impact: 'i',
+    remediation: 'r',
+  });
+  assert.equal(created.exploitation, null);
+  assert.equal(exploitationFor('summary'), null);
+});
+
+test('markdown renders the "How attackers exploit this" section when present', () => {
+  const findings = sortFindings([
+    createFinding({
+      check: 'active-content-discovery',
+      title: 'Exposed admin console',
+      severity: 'high',
+      impact: 'i',
+      remediation: 'r',
+    }),
+  ]);
+  const report = {
+    target: { url: 'https://x.test/', hostname: 'x.test', finalUrl: 'https://x.test/' },
+    summary: { ...scoreFindings(findings), total: findings.length, actionable: 1 },
+    findings,
+    checks: [],
+    meta: {
+      scanner: 'Sentinel Scanner',
+      version: '1.0.0',
+      startedAt: '2026-01-01T00:00:00.000Z',
+      durationMs: 100,
+      requestsIssued: 3,
+      disclaimer: 'Active assessment.',
+    },
+  };
+  const markdown = toMarkdown(report);
+  assert.ok(markdown.includes('**How attackers exploit this**'));
+  assert.ok(/forced browsing|gobuster|wordlist/i.test(markdown));
 });
 
 test('markdown rendering includes the findings and the disclaimer', () => {

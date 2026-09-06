@@ -32,9 +32,12 @@ const USAGE = `
   OPTIONS
     --i-am-authorized     Confirm you own the target or hold explicit written
                           permission to test it. Required for public targets.
-    --active              Intrusive testing: send injection, traversal, redirect
-                          and header payloads, not just passive checks. Only
-                          against systems you are authorized to test.
+    --active              Intrusive testing: injection, traversal, redirect and
+                          header probes, plus path brute forcing (content
+                          discovery) and a bounded login brute-force-protection
+                          test — not just passive checks. Non-destructive, but
+                          attack-shaped. Only against systems you are authorized
+                          to test.
     --format <fmt>        text (default) | json | markdown
     --out <file>          Write the report to a file instead of stdout
     --checks <a,b,c>      Run only these checks (default: all)

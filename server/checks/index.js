@@ -24,6 +24,8 @@ import activeTraversal from './active/traversal.js';
 import activeRedirect from './active/redirect.js';
 import activeMethods from './active/methods.js';
 import activeHeaders from './active/headers.js';
+import activeContentDiscovery from './active/content-discovery.js';
+import activeAuthBruteforce from './active/auth-bruteforce.js';
 
 /** Passive checks: read-only, always available. */
 export const PASSIVE_CHECKS = [
@@ -38,13 +40,22 @@ export const PASSIVE_CHECKS = [
   dnsEmail,
 ];
 
-/** Active checks: intrusive, run only in active mode. */
+/**
+ * Active checks: intrusive, run only in active mode.
+ *
+ * The injection-family checks run first so the request budget favours the
+ * highest-severity probes; the two brute-force sweeps (content discovery and
+ * login throttling) run last because they are the most request-hungry and are
+ * the ones that should yield the budget when it is tight.
+ */
 export const ACTIVE_CHECKS = [
   activeInjection,
   activeTraversal,
   activeRedirect,
   activeMethods,
   activeHeaders,
+  activeContentDiscovery,
+  activeAuthBruteforce,
 ];
 
 export const CHECKS = PASSIVE_CHECKS;

@@ -50,10 +50,13 @@ legal shield, and ticking a box does not create authorization you do not have.
 HTML, open a TLS handshake to see which protocol versions the server accepts,
 request a short list of well-known paths, and read public DNS records.
 
-**It does not:** exploit anything, inject payloads, brute force credentials or
-paths, attempt authentication bypass, enumerate users, run a denial-of-service,
-or try to evade detection. Every request it makes is one a normal crawler could
-make, it identifies itself honestly in the `User-Agent`, and it is rate limited.
+**By default it does not:** exploit anything, inject payloads, brute force paths
+or credentials, attempt authentication bypass, run a denial-of-service, or try
+to evade detection. Every passive request is one a normal crawler could make, it
+identifies itself honestly in the `User-Agent`, and it is rate limited. Active
+mode (opt-in, described below) goes further — injection probes, path brute
+forcing, and a bounded login brute-force-protection test — but stays
+non-destructive: it detects weaknesses, it does not weaponize them.
 
 **What it cannot see:** authentication and session logic, access control,
 injection flaws, business logic, and anything behind a login. A passive external
@@ -296,13 +299,21 @@ default, because it is traffic the target will log as attack-shaped.
 | Open redirect | Parameters that send the browser to an attacker-chosen site |
 | HTTP methods | TRACE (cross-site tracing) and advertised write methods (PUT/DELETE) |
 | Header injection | Host-header injection and CRLF response-header injection |
+| Content discovery | Brute forces (forced browsing) a wordlist of unlinked admin panels, database consoles, API/docs endpoints, source-control metadata, and downloadable backups |
+| Brute-force protection | Sends a small burst of deliberately-invalid logins to a discovered login form to test for missing rate limiting, lockout, or CAPTCHA |
 
-The payloads are **detection-grade, not weaponized**: unique benign markers and
-read-only probes, compared against an untouched baseline so a site that echoes
-input or always errors is not mistaken for a vulnerability. Nothing here writes
-data, guesses credentials, or sends load meant to degrade the target. Write
-methods are reported from the server's own `Allow` header, never by sending a
-PUT or DELETE.
+The probes are **detection-grade, not weaponized**: unique benign markers and
+read-only input, compared against an untouched baseline so a site that echoes
+input or always errors is not mistaken for a vulnerability. The content-discovery
+sweep is plain GETs against a curated wordlist — the same forced browsing that
+attackers' tools (gobuster, ffuf, dirbuster) automate — bounded by the request
+budget and validated so a catch-all page is not read as a wall of hits. The
+brute-force-protection check sends a small, capped burst of login attempts using
+**random, non-existent usernames** purely to see whether the server ever
+throttles; it never tries to guess a real password and cannot lock out a real
+account. Nothing here writes data, cracks credentials, or sends load meant to
+degrade the target. Write methods are reported from the server's own `Allow`
+header, never by sending a PUT or DELETE.
 
 ```bash
 sentinel localhost:3000 --active            # your own dev server, no permission needed
@@ -328,6 +339,14 @@ Each finding also carries a **confidence** level. Passive checks genuinely
 cannot confirm everything from the outside, and saying so is more useful than
 pretending every result is certain. Treat Low confidence findings as "look at
 this", not "fix this".
+
+Every finding also carries a **How attackers exploit this** explanation — the
+concrete technique that turns the weakness into a real compromise (a missing
+`HttpOnly` becomes a stolen session; an exposed backup becomes a downloaded
+database; an unthrottled login becomes credential stuffing). It is written for a
+defender deciding how urgently to act, and it appears in the web report, the
+Markdown export, and the JSON. The point is that a report should read as a
+lesson in the attack, not just a checklist item.
 
 ### About false positives
 
@@ -407,6 +426,8 @@ Copy `.env.example` and set what you need, or pass the variables inline.
 | `ALLOW_ACTIVE` | `true` (local) | Permit active testing on a self-hosted instance |
 | `ALLOW_ACTIVE_UNVERIFIED` | `false` | Let a hosted instance run active checks for anyone, with no proof of control. Accept the risk knowingly |
 | `SCAN_ACTIVE_MAX_REQUESTS` | 400 / 120 | Request budget for an active scan (local / hosted) |
+| `SCAN_MAX_PROBE_PATHS` | 150 / 40 | Wordlist budget for the content-discovery (forced-browsing) sweep (local / hosted) |
+| `SCAN_AUTH_BRUTE_ATTEMPTS` | 8 / 5 | Invalid login attempts used to test for missing brute-force protection (local / hosted) |
 | `SCAN_CONCURRENCY` | `4` | Max simultaneous requests to a target |
 | `SCAN_REQUEST_DELAY_MS` | `150` | Minimum gap between requests |
 | `SCAN_TIMEOUT_MS` | `10000` | Per-request timeout |
@@ -444,7 +465,9 @@ server/
     parse.js          Header and HTML parsing helpers
     report.js         Markdown and text renderers
   checks/             Passive check modules, each exporting { id, title, run }
-    active/           Active (intrusive) check modules
+    active/           Active (intrusive) check modules, including the
+                      content-discovery (forced-browsing) and login
+                      brute-force-protection sweeps
   lib/inject.js       Injection-point discovery and the payload harness
 public/               Zero-build frontend (vanilla ES modules)
 bin/sentinel.js       CLI and UI launcher
@@ -466,7 +489,18 @@ address-checked like everything else.
 
 Every finding must carry an `impact` written for a non-specialist, a
 `remediation` someone can act on without further research, and at least one
-reference. A finding that cannot supply those is not worth reporting.
+reference. A finding that cannot supply those is not worth reporting. Each
+finding also gets a **How attackers exploit this** narrative automatically from
+the per-check map in `lib/findings.js` (`EXPLOITATION_BY_CHECK`); add an entry
+there for a new check's `id`, or pass an `exploitation` string on an individual
+finding to override the default with something more specific.
+
+Active checks additionally set `active: true`, and only run in active mode. The
+intrusive brute-force checks (`active/content-discovery.js`,
+`active/auth-bruteforce.js`) show the pattern for staying detection-grade: bound
+the work with `ctx.maxProbePaths` / `ctx.authBruteAttempts` and the request
+budget, calibrate against a baseline so a catch-all page is not read as a hit,
+and never send input that would damage the target or lock out a real user.
 
 ---
 

@@ -122,6 +122,8 @@ export async function* runScan({
     signal,
     active: activeEnabled,
     maxInjectionPoints: config.active.maxInjectionPoints,
+    maxProbePaths: config.active.maxProbePaths,
+    authBruteAttempts: config.active.authBruteAttempts,
     timeoutMs: config.scan.timeoutMs,
     maxBodyBytes: config.scan.maxBodyBytes,
     allowPrivateTargets: config.allowPrivateTargets,
@@ -351,9 +353,12 @@ export async function* runScan({
       userAgent: config.userAgent,
       disclaimer: activeEnabled
         ? 'Active assessment. Crafted but non-destructive input (injection markers, traversal sequences, ' +
-          'redirect and header probes) was sent to test how the application handles it; no destructive ' +
-          'payloads, credential guessing, or denial-of-service load was used. Findings may include false ' +
-          'positives; verify manually before acting. Absence of findings does not mean the target is secure.'
+          'redirect and header probes), bounded content-discovery (path brute forcing), and a small burst of ' +
+          'deliberately-invalid login attempts to test brute-force protections were sent to see how the ' +
+          'application handles them. No destructive payloads were used, no real credentials were guessed or ' +
+          'cracked (the login probes use random, non-existent usernames so no account can be locked out), and ' +
+          'no denial-of-service load was generated. Findings may include false positives; verify manually ' +
+          'before acting. Absence of findings does not mean the target is secure.'
         : 'Passive assessment only. No exploitation, brute forcing, or intrusive testing was performed. ' +
           'Findings are externally observable indicators and may include false positives; verify manually ' +
           'before acting. Absence of findings does not mean the target is secure.',

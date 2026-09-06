@@ -528,6 +528,15 @@ function renderFinding(finding) {
     ]),
   );
 
+  if (finding.exploitation) {
+    body.append(
+      node('div', { className: 'finding-section' }, [
+        node('h4', { text: 'How attackers exploit this' }),
+        node('p', { text: finding.exploitation }),
+      ]),
+    );
+  }
+
   if (finding.evidence) {
     body.append(
       node('div', { className: 'finding-section' }, [

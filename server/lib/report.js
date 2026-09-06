@@ -65,6 +65,12 @@ export function toMarkdown(report) {
       lines.push('');
       lines.push(finding.impact);
       lines.push('');
+      if (finding.exploitation) {
+        lines.push('**How attackers exploit this**');
+        lines.push('');
+        lines.push(finding.exploitation);
+        lines.push('');
+      }
       if (finding.evidence) {
         lines.push('**Evidence**');
         lines.push('');
