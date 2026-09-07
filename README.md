@@ -166,6 +166,20 @@ The repository is ready for Vercel: `public/` is served statically and
 vercel deploy --prod          # or import the repo at vercel.com/new
 ```
 
+### Continuous deployment
+
+This repository is linked to Vercel through the Git integration, so deployments
+are automatic: every push to the project's **production branch** ships a
+production deployment, and every other branch gets its own preview URL. The
+production branch is set in the Vercel project under **Settings → Git →
+Production Branch**; point it at whichever branch you treat as live.
+
+Deploying more of the application to the public internet does not loosen any of
+the safety posture below — a hosted instance still refuses private targets,
+still requires the authorization statement, and still keeps active (intrusive)
+testing, including the content-discovery and brute-force-protection sweeps,
+disabled unless the operator explicitly opts in.
+
 A hosted instance behaves differently on purpose, and the difference is not
 optional. Any process reachable from the internet is detected as hosted
 (`VERCEL`, `NETLIFY`, `AWS_LAMBDA_FUNCTION_NAME`, and friends), which forces:
